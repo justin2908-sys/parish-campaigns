@@ -1744,3 +1744,8 @@ Tests: `donations.test.js` (2 new), and privacy-note checks added to `ui-donate.
 - The parish page's data is now remembered by the server for **30 seconds** (`GATEWAY_CACHE_SECONDS`, 0 switches it off), so most visitors skip the database. Anything changed through the app (an announcement, link order, a donation switch, a ticket sale, a registration...) empties the memory at once, so the office sees its own changes straight away. Another running copy of the server can be up to 30 seconds behind, so "places left" can be up to 30 seconds out of date on the parish page; the ticket and registration pages themselves are always exact.
 - The wait on the outside "Today in the Church" calendar lookup was cut from 4 seconds to 2.
 - Tests: `gateway-cache.test.js` (4). The test harness switches the memory off so other tests see what they just changed.
+
+## 81. SumUp shows ticket numbers as a range — 2026-12-01 (on dev; preview only)
+- The description SumUp keeps on each ticket payment ("Raffle — tickets ... · church") listed every number separated by commas, which was very long for a big purchase. A run of three or more numbers in a row is now one range: **O10001 - O10010**. Numbers not in a row stay separate (O10001, O10003, O10005 - O10008); one or two numbers are written as they are; more than six separate groups are cut short with the count. The words before the numbers ("— ticket(s)") and the church's name after them are unchanged, so the SumUp file check (Needs Attention > SumUp reconcile) still recognises these payments.
+- Applies to every new ticket payment (online, pay link, resent link). Payments already made keep the description SumUp has; SumUp cannot be told to change an old one.
+- Tests: `sumup-description.test.js` (4).

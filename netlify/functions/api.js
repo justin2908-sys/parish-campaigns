@@ -1702,6 +1702,19 @@ async function orgNameForPayment(payment_id) {
   const { data: o } = await supabase.from('organizations').select('name').eq('id', c.org_id).maybeSingle();
   return o ? o.name : '';
 }
+// Ticket numbers as they appear on SumUp's transaction list: a run of three or more in a row is a range (O10001 - O10010), not every number
+// separated by commas. Others stay as they are (O10001, O10002, O10007). A very long list is cut short with the count.
+function ticketRangeText(numbers) {
+  const items = (numbers || []).map(String).map(s => { const m = /^(.*?)(\d+)$/.exec(s); return m ? { s, prefix: m[1], n: Number(m[2]) } : { s, prefix: null, n: 0 }; });
+  items.sort((a, b) => (a.prefix === null) - (b.prefix === null) || (a.prefix || '').localeCompare(b.prefix || '') || a.n - b.n);
+  const out = [];
+  for (let i = 0; i < items.length;) {
+    let j = i;
+    if (items[i].prefix !== null) while (j + 1 < items.length && items[j + 1].prefix === items[i].prefix && items[j + 1].n === items[j].n + 1) j++;
+    if (j - i >= 2) { out.push(`${items[i].s} - ${items[j].s}`); i = j + 1; } else { out.push(items[i].s); i++; }
+  }
+  return out.length > 6 ? `${out.slice(0, 6).join(', ')} … (${items.length} tickets)` : out.join(', ');
+}
 async function createSumupCheckout({ payment_id, refSuffix, amount, campaignName, ticketNumbers, description, redirectUrl }) {
   const ref = `${campaignSlug(campaignName)}-${payment_id.slice(0, 8).toUpperCase()}${refSuffix}`;
   const orgName = await orgNameForPayment(payment_id);
@@ -1710,7 +1723,7 @@ async function createSumupCheckout({ payment_id, refSuffix, amount, campaignName
     headers: { 'Authorization': `Bearer ${SUMUP_API_KEY}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
       checkout_reference: ref, amount: Number(amount), currency: 'GBP', merchant_code: SUMUP_MERCHANT_CODE,
-      description: description ? `${description}${orgName ? ` · ${orgName}` : ''}` : `${campaignName} — ticket${ticketNumbers.length > 1 ? 's' : ''} ${ticketNumbers.join(', ')}${orgName ? ` · ${orgName}` : ''}`,
+      description: description ? `${description}${orgName ? ` · ${orgName}` : ''}` : `${campaignName} — ticket${ticketNumbers.length > 1 ? 's' : ''} ${ticketRangeText(ticketNumbers)}${orgName ? ` · ${orgName}` : ''}`,
       // SumUp has TWO different addresses and they must not be mixed up:
       //  - redirect_url: where the BUYER'S BROWSER is sent back to (SumUp's success page shows a
       //    button to it). Our ticket page — carries this sale's own unguessable id, and the page
