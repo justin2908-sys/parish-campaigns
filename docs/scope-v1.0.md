@@ -1749,3 +1749,10 @@ Tests: `donations.test.js` (2 new), and privacy-note checks added to `ui-donate.
 - The description SumUp keeps on each ticket payment ("Raffle — tickets ... · church") listed every number separated by commas, which was very long for a big purchase. A run of three or more numbers in a row is now one range: **O10001 - O10010**. Numbers not in a row stay separate (O10001, O10003, O10005 - O10008); one or two numbers are written as they are; more than six separate groups are cut short with the count. The words before the numbers ("— ticket(s)") and the church's name after them are unchanged, so the SumUp file check (Needs Attention > SumUp reconcile) still recognises these payments.
 - Applies to every new ticket payment (online, pay link, resent link). Payments already made keep the description SumUp has; SumUp cannot be told to change an old one.
 - Tests: `sumup-description.test.js` (4).
+
+## 82. "Find your ticket" also finds online tickets sold in person — 2026-12-10 (on dev; preview only)
+Reported: a buyer who paid a seller in cash typed their mobile into "Find your ticket" and was told there was no ticket. Only online (pay-by-link) purchases were searched.
+- It now also finds **online** tickets a seller sold for **cash** or on the **card machine**, matched on the mobile or email the seller entered. Cash counts as soon as the sale is recorded, before the treasurer has counted it in.
+- Printed tickets sold in person are not listed (the buyer is holding them). Cancelled sales are not listed. Same limits as before: this campaign only, rate-limited per visitor and per contact.
+- Page wording changed to "the mobile number or email you gave when you bought".
+- Tests: `find-tickets.test.js` (6).

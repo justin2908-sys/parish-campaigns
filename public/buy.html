@@ -420,7 +420,7 @@ function buildShell() {
     <div class="sheetbox" id="findCard" hidden>
       <button type="button" class="close" id="findClose" aria-label="Close">✕</button>
       <h2>Find your ticket</h2>
-      <p class="note" style="margin:0 0 10px">Type the mobile number or email exactly as you entered it when you bought.</p>
+      <p class="note" style="margin:0 0 10px">Type the mobile number or email you gave when you bought.</p>
       <label class="sr" for="fContact">Mobile or email</label><input id="fContact" placeholder="Mobile or email" autocomplete="email" inputmode="email" style="width:100%">
       <button type="button" class="shuf" id="findBtn" style="width:100%;margin-top:10px">🔎 Find my ticket</button>
       <div id="findOut" role="status" aria-live="polite"></div>
@@ -720,7 +720,7 @@ async function findTicket() {
   try {
     const { purchases } = await call('public_find_tickets', { campaign_id: campaignId, contact_value });
     if (!purchases.length) {
-      out.innerHTML = `<div class="err" style="margin-top:10px">We couldn't find a paid ticket for that number or email. Check it's spelt exactly as you entered it when you bought. If you paid just now, wait a minute and try again.</div>`;
+      out.innerHTML = `<div class="err" style="margin-top:10px">We couldn't find an online ticket for that number or email. Check it's exactly the one you gave when you bought. If you paid just now, wait a minute and try again.</div>`;
     } else {
       // A shared phone or email can cover more than one purchase (or buyer) — the name only needs
       // showing when there's more than one result to tell apart.

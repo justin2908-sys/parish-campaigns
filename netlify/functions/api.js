@@ -1796,13 +1796,16 @@ async function publicPaymentStatus({ payment_id }) {
   };
 }
 
-// "Find my ticket": a buyer who paid but closed SumUp's page before coming back can look their
-// ticket up again from the mobile/email they bought with — exactly as they entered it, nothing
-// else needed. It is limited to the one campaign whose page they are on, only link purchases are
-// searched, and it is rate-limited per visitor and per contact — so it can't be used to browse
-// other people's tickets. Every purchase under that contact is returned (not just one name), since
-// a shared phone or email can cover more than one purchase — each result shows whose it was.
+// "Find my ticket": a buyer can look their ticket up again from the mobile/email they bought with —
+// exactly as it was entered, nothing else needed. It covers online purchases (e.g. they closed
+// SumUp's page before coming back) and online tickets a seller sold them for cash or on the card
+// machine, which exist only on the buyer's phone. A printed ticket sold in person is not listed: the
+// buyer is holding it. It is limited to the one campaign whose page they are on and rate-limited per
+// visitor and per contact — so it can't be used to browse other people's tickets. Every purchase
+// under that contact is returned (not just one name), since a shared phone or email can cover more
+// than one purchase — each result shows whose it was.
 const FIND_MAX_PER_HOUR = 10;
+const FIND_MAX_RESULTS = 10;
 async function publicFindTickets({ campaign_id, contact_value }) {
   if (clientIp && (await rateHit(`find:${clientIp}`, 3600)) > FIND_MAX_PER_HOUR) {
     throw httpError(429, 'Too many searches from your connection — please wait a while and try again.');
@@ -1815,19 +1818,24 @@ async function publicFindTickets({ campaign_id, contact_value }) {
   if (!campaign) throw httpError(404, 'This campaign is not available.');
 
   const { data: rows } = await supabase.from('payments').select('id, amount, created_at, payer_name, status, method, sumup_checkout_id, campaign_id')
-    .eq('campaign_id', campaign_id).eq('method', 'link').eq('contact_value', contact.value).in('status', ['paid', 'pending'])
-    .order('created_at', { ascending: false }).limit(10);
+    .eq('campaign_id', campaign_id).in('method', ['link', 'cash', 'machine']).eq('contact_value', contact.value).in('status', ['paid', 'pending'])
+    .order('created_at', { ascending: false }).limit(50);
+  const { data: blocks } = await supabase.from('ticket_blocks').select('id, type, number_prefix').eq('campaign_id', campaign_id);
+  const blockById = Object.fromEntries((blocks || []).map(b => [b.id, b]));
   const purchases = [];
   let checked = 0;
   for (const p of rows || []) {
+    if (purchases.length >= FIND_MAX_RESULTS) break;
+    const inPerson = p.method !== 'link';
     let status = p.status;
-    // Paid a moment ago and our records haven't caught up yet? Ask SumUp (a few at most).
-    if (status === 'pending' && checked < 3) { checked++; try { status = await syncCheckout(p); } catch { /* leave it out this time */ } }
-    if (status !== 'paid') continue;
+    // Paid online a moment ago and our records haven't caught up yet? Ask SumUp (a few at most).
+    if (!inPerson && status === 'pending' && checked < 3) { checked++; try { status = await syncCheckout(p); } catch { /* leave it out this time */ } }
+    // Cash is "pending" until the treasurer counts it in, but the buyer has already paid the seller.
+    if (status !== 'paid' && !(p.method === 'cash' && status === 'pending')) continue;
     const { data: tix } = await supabase.from('tickets').select('ticket_number, block_id').eq('payment_id', p.id).order('ticket_number');
-    const { data: blocks } = await supabase.from('ticket_blocks').select('id, number_prefix').eq('campaign_id', campaign_id);
-    const prefix = Object.fromEntries((blocks || []).map(b => [b.id, b.number_prefix || '']));
-    purchases.push({ payment_id: p.id, amount: Number(p.amount), sold_at: p.created_at, payer_name: p.payer_name, tickets: (tix || []).map(t => `${prefix[t.block_id] || ''}${t.ticket_number}`) });
+    const found = (tix || []).filter(t => !inPerson || (blockById[t.block_id] || {}).type === 'digital');
+    if (inPerson && !found.length) continue;
+    purchases.push({ payment_id: p.id, amount: Number(p.amount), sold_at: p.created_at, payer_name: p.payer_name, tickets: found.map(t => `${(blockById[t.block_id] || {}).number_prefix || ''}${t.ticket_number}`) });
   }
   return { purchases };
 }
