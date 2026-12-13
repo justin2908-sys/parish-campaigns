@@ -1756,3 +1756,19 @@ Reported: a buyer who paid a seller in cash typed their mobile into "Find your t
 - Printed tickets sold in person are not listed (the buyer is holding them). Cancelled sales are not listed. Same limits as before: this campaign only, rate-limited per visitor and per contact.
 - Page wording changed to "the mobile number or email you gave when you bought".
 - Tests: `find-tickets.test.js` (6).
+
+## 83. The raffle prize draw — 2026-12-13 (on dev; preview only)
+The parish wanted to run the draw online, in a way a cross-section of parishioners can see, rehearse and check for themselves.
+
+**Who is in it:** tickets that have been paid for (money received). Uncounted cash, unfinished online payments and fully refunded sales are left out. One ticket can win once; a person with several tickets can win more than once.
+
+**How it works**
+1. *Lock the list* (SuperAdmin or Priest, from the raffle under Campaigns, "Prize draw"): ticket sales close, unpaid online purchases are closed at SumUp, the paid ticket numbers are frozen and fingerprinted (SHA-256).
+2. *One press per prize*, smallest first: the press names a round of the drand public randomness beacon (quicknet) that will not exist for another 3 to 6 seconds.
+3. *Winner* = SHA-256(fingerprint | number | prize number), without bias, among the tickets not yet drawn (`public/draw-core.js`, used by the server, the practice draw and the checker alike).
+4. A result cannot be changed, repeated or removed (database triggers). The list can be unlocked only before the first prize, with a reason that the public history shows.
+
+**Public page** `/draw/<parish>` (off until the office switches it on; also offered on the parish page): live draw, ticket checker, practice draw, "Check the result yourself" (fetches the public numbers directly from drand), full list of ticket numbers, big-screen mode. Ticket numbers only, never names.
+**Office screen:** counts, prizes, lock, draw, winners with names and numbers hidden until asked for.
+**Also:** `netlify.toml` lets the pages reach drand. Migration `20261213000000_raffle_draw.sql`.
+**Tests:** `draw.test.js` (16), `ui-draw.js` (browser).
