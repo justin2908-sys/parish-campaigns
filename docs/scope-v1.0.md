@@ -1768,7 +1768,8 @@ The parish wanted to run the draw online, in a way a cross-section of parishione
 3. *Winner* = SHA-256(fingerprint | number | prize number), without bias, among the tickets not yet drawn (`public/draw-core.js`, used by the server, the practice draw and the checker alike).
 4. A result cannot be changed, repeated or removed (database triggers). The list can be unlocked only before the first prize, with a reason that the public history shows.
 
-**Public page** `/draw/<parish>` (off until the office switches it on; also offered on the parish page): live draw, ticket checker, practice draw, "Check the result yourself" (fetches the public numbers directly from drand), full list of ticket numbers, big-screen mode. Ticket numbers only, never names.
+**Public page** `/draw/<parish>` (off until the office switches it on; also offered on the parish page): live draw, ticket checker, "Check the result yourself" (fetches the public numbers directly from drand), full list of ticket numbers, big-screen mode. Ticket numbers only, never names.
+**Practice draw:** not open to the general public (a cropped picture of a practice "winner" could circulate as real). The office screen copies a private committee link that has the practice button; it stops working once the list is locked. The practice runs on the visitor's own phone and changes nothing.
 **Office screen:** counts, prizes, lock, draw, winners with names and numbers hidden until asked for.
 **Also:** `netlify.toml` lets the pages reach drand. Migration `20261213000000_raffle_draw.sql`.
 **Tests:** `draw.test.js` (16), `ui-draw.js` (browser).

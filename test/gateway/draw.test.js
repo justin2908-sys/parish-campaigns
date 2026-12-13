@@ -193,6 +193,19 @@ test('the draw', async (t) => {
     }
     assert.equal(page.picks.length, 8);
   });
+  await t.test('practice is offered only through the private link, and only until the list is locked', async () => {
+    reset(); const c = await raffle(); await ready(c);
+    const key = (await ok('draw_get', { campaign_id: c.id })).practice_key;
+    assert.match(key, /^[A-Za-z0-9_-]{20}$/);
+    const page = async (practice) => (await call('public_draw', { slug: 'svp-osterley', practice })).body;
+    for (const wrong of [undefined, '', 'guess', key.slice(0, 19)]) { const p = await page(wrong); assert.equal(p.practice, false); assert.equal(p.practice_closed, false); }
+    assert.equal((await page(key)).practice, true);
+    assert.ok(!(await call('public_draw', { slug: 'svp-osterley' })).raw.includes(key), 'the public page never carries the key');
+    const locked = await ok('draw_lock', { campaign_id: c.id });
+    assert.equal(locked.practice_key, null);
+    const after = await page(key);
+    assert.equal(after.practice, false); assert.equal(after.practice_closed, true);
+  });
   await t.test('checking a ticket', async () => {
     reset(); const c = await raffle(); await ready(c); await sell(c, 'cash', 1);
     const check = async (ticket) => (await call('public_draw_check', { campaign_id: c.id, ticket })).body;

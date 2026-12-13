@@ -6056,6 +6056,9 @@ async function drawSettle(campaign_id, picks) {
   return drawPicks(campaign_id);
 }
 
+// Practice draws are for the people the office chooses, not the public at large (a cropped picture of a practice "winner" could go round as
+// real). The office copies a private link carrying this key; it stops working once the real list is locked. Practice changes nothing.
+const drawPracticeKey = (campaign_id) => crypto.createHmac('sha256', SESSION_SECRET).update(`draw-practice:${campaign_id}`).digest('base64url').slice(0, 20);
 // The office's view: counts before locking, and who the winners are afterwards.
 async function drawAdmin(c) {
   const row = (await drawRow(c.id)) || { published: false, prizes: [], log: [] };
@@ -6072,6 +6075,7 @@ async function drawAdmin(c) {
   const payOf = new Map((pays || []).map(p => [p.id, p]));
   return {
     campaign: { id: c.id, name: c.name }, slug: org ? org.slug : null,
+    practice_key: row.locked_at ? null : drawPracticeKey(c.id),
     published: !!row.published, prizes: (row.prizes || []).map(Number), locked_at: row.locked_at || null, fingerprint: row.fingerprint || null, entry_count: row.entry_count || null, counts,
     picks: picks.map(p => {
       const pay = payOf.get(p.payment_id);
@@ -6168,6 +6172,11 @@ async function publicDrawRow({ campaign_id, slug }) {
 }
 const drawPageCache = new Map();   // everyone in the hall asks every few seconds: one answer is reused for a moment
 async function publicDraw(b) {
+  const page = await publicDrawPage(b);
+  const invited = !!b.practice && String(b.practice) === drawPracticeKey(page.campaign.id);
+  return { ...page, practice: invited && !page.locked_at, practice_closed: invited && !!page.locked_at };
+}
+async function publicDrawPage(b) {
   const ttl = process.env.GATEWAY_CACHE_SECONDS === '0' ? 0 : 1500;
   const key = String(b.slug || b.campaign_id || '');
   const hit = drawPageCache.get(key);

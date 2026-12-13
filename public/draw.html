@@ -114,9 +114,9 @@
     <ol class="steps" id="steps"></ol>
   </section>
 
-  <section class="card">
-    <h2>Try it yourself</h2>
-    <p class="muted">A practice draw runs the same calculation on your own phone, with real public numbers and the real list of paid tickets. It changes nothing.</p>
+  <section class="card" id="practiceCard" hidden>
+    <h2>Practice draw</h2>
+    <p class="muted" id="practiceText">This is your private practice link from the parish office. A practice draw runs the same calculation on your own phone, with real public numbers and the real list of paid tickets. It changes nothing.</p>
     <div class="row"><button class="btn solid" type="button" id="pStart">Start a practice draw</button></div>
   </section>
 
@@ -146,7 +146,9 @@ const shortCode = (print) => print.slice(0, 12).toUpperCase().replace(/(.{4})(?=
 const calm = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 const slug = (/^\/draw\/([a-z0-9-]+)\/?$/.exec(location.pathname) || [])[1];
-const QUERY = slug ? { slug } : { campaign_id: new URLSearchParams(location.search).get('c') };
+const params = new URLSearchParams(location.search);
+const QUERY = slug ? { slug } : { campaign_id: params.get('c') };
+if (params.get('practice')) QUERY.practice = params.get('practice');   // the office's private practice link
 
 let live = null, practice = null, busy = false, firstLoad = true, pollTimer = null, spinTimer = null;
 const shown = new Set();   // the real prizes already revealed on this screen
@@ -253,6 +255,13 @@ function paintAll() {
   if (!busy) rest();
 }
 
+// Practice is only for people who were sent the private link, and only until the real list is locked.
+function paintPracticeCard() {
+  $('practiceCard').hidden = !(live.practice || live.practice_closed);
+  $('pStart').hidden = !live.practice;
+  if (live.practice_closed) $('practiceText').textContent = 'Practice is closed: the real list is now locked.';
+}
+
 // ----- following the real draw
 async function apply(next) {
   const started = live && (next.pending || next.picks.length > live.picks.length);
@@ -263,8 +272,9 @@ async function apply(next) {
   $('main').hidden = false;
   if (locksChanged) { shown.clear(); $('checks').innerHTML = ''; $('answer').innerHTML = ''; }
   if (firstLoad) { live.picks.forEach(p => shown.add(p.k)); firstLoad = false; }
+  paintPracticeCard();
   if (busy) return;   // an animation is running: the next look catches up
-  if (practice && started) endPractice('The real draw has started.');
+  if (practice && (started || !live.practice)) endPractice(started ? 'The real draw has started.' : 'The real list is now locked, so practice has closed.');
   if (practice) { paintStatus(); return; }
   const fresh = live.picks.filter(p => !shown.has(p.k));
   if (fresh.length) {
@@ -308,7 +318,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) poll
 
 // ----- practice: the same steps, on this phone only
 async function startPractice() {
-  if (busy) return;
+  if (busy || !live.practice) return;
   const btn = $('pStart'); btn.disabled = true; btn.textContent = 'Getting the list…';
   try {
     const { tickets } = await api('public_draw_list', { campaign_id: live.campaign.id });

@@ -129,6 +129,10 @@ const measure = (root) => ev(`(() => {
   check('the public page opens at /draw/<parish>', openLog && await ev(`/Tickets are still on sale/.test(document.getElementById('status').textContent) && document.querySelectorAll('#board li').length === 8`));
   await ev(`document.getElementById('tkt').value = '10001'; document.getElementById('checkBtn').click(); 'ok'`);
   check('checking a paid ticket says it will be in the draw', await waitFor(`/will be in the draw/.test(document.getElementById('answer').textContent)`));
+  check('the ordinary public page has no practice button', await ev(`!onScreen('practiceCard') && !onScreen('pStart')`));
+  const key = (await call('draw_get', { campaign_id: id }, { session: SA })).body.practice_key;
+  await open(base + '/draw/svp-osterley?practice=' + key, `!document.getElementById('main').hidden`);
+  check('the private practice link does', await waitFor(`onScreen('pStart')`));
   await click('#pStart');
   check('a practice draw can be started before anything is locked, clearly marked PRACTICE', await waitFor(`!document.getElementById('flag').hidden && !document.getElementById('practiceBtns').hidden`));
   await click('#pNext');
@@ -156,6 +160,8 @@ const measure = (root) => ev(`(() => {
   check('ticking "Show names" shows who won', await waitFor(`/Margaret Buyer/.test(document.getElementById('adminContent').innerText)`));
   await shot('admin-done');
 
+  await open(base + '/draw/svp-osterley?practice=' + key, `!document.getElementById('main').hidden`);
+  check('once the list is locked the practice link says it is closed', await waitFor(`onScreen('practiceCard') && !onScreen('pStart') && /Practice is closed/.test(document.getElementById('practiceText').textContent)`));
   await open(base + '/draw/svp-osterley', `!document.getElementById('main').hidden`);
   check('after the real draw nothing says PRACTICE', await ev(`!onScreen('flag') && !onScreen('practiceBtns')`));
   check('the public page lists eight winning tickets and no names', await ev(`document.querySelectorAll('#board .tk:not(.none)').length === 8 && !/Margaret/.test(document.body.innerText) && /complete/.test(document.getElementById('status').textContent)`));
