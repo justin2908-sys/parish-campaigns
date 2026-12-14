@@ -193,6 +193,18 @@ test('the draw', async (t) => {
     }
     assert.equal(page.picks.length, 8);
   });
+  await t.test('the buying page links to the draw page only while that page is switched on, also after sales close', async () => {
+    reset(); const c = await raffle(); await ready(c);
+    const info = async () => (await call('public_campaign_info', { campaign_id: c.id })).body;
+    assert.deepEqual((await info()).draw, { path: '/draw.html?c=' + c.id });
+    await ok('draw_save', { campaign_id: c.id, published: false });
+    assert.equal((await info()).draw, null);
+    await ok('draw_save', { campaign_id: c.id, published: true });
+    await ok('draw_lock', { campaign_id: c.id });
+    const closed = await info();
+    assert.equal(closed.state, 'closed'); assert.ok(closed.draw);
+  });
+
   await t.test('practice is offered only through the private link, and only until the list is locked', async () => {
     reset(); const c = await raffle(); await ready(c);
     const key = (await ok('draw_get', { campaign_id: c.id })).practice_key;

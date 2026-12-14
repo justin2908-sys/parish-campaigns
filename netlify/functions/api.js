@@ -1470,11 +1470,12 @@ async function publicCampaignInfo({ campaign_id, preview }) {
   // This is the first thing every visitor waits for, so the three lookups run side by side (the
   // church details ride along with the campaign row) — one round trip to the database, not five.
   // It lists series and prices, not which numbers are free, so it has no need for the stale-hold sweep.
-  const [{ data: campaign }, { data: tiers }, { data: blocks }, placesLeft, queued] = await Promise.all([
-    supabase.from('campaigns').select('id, name, tagline, details_text, org_id, age_restricted, default_ticket_qty, waiting_list, retention_days, active, binned, is_draft, opens_on, closes_on, organizations(name, address, thank_you_text, contact_email, privacy_url, lottery_reg_number, lottery_authority)').eq('id', campaign_id).eq('binned', false).eq('public_page_enabled', true).maybeSingle(),
+  const [{ data: campaign }, { data: tiers }, { data: blocks }, placesLeft, queued, { data: drawPage }] = await Promise.all([
+    supabase.from('campaigns').select('id, name, tagline, details_text, org_id, age_restricted, default_ticket_qty, waiting_list, retention_days, active, binned, is_draft, opens_on, closes_on, draw_locked_at, organizations(name, address, thank_you_text, contact_email, privacy_url, lottery_reg_number, lottery_authority)').eq('id', campaign_id).eq('binned', false).eq('public_page_enabled', true).maybeSingle(),
     supabase.from('tiers').select('id, name, price').eq('campaign_id', campaign_id).order('sort_order'),
     supabase.from('ticket_blocks').select('id, label, number_prefix, range_start, range_end').eq('campaign_id', campaign_id).eq('type', 'digital'),
     onlinePlacesLeft(campaign_id), waitingCount(campaign_id),
+    supabase.from('raffle_draws').select('published').eq('campaign_id', campaign_id).maybeSingle(),
   ]);
   if (!campaign) throw httpError(404, 'This campaign is not available for purchase right now.');
   // A draft or switched-off campaign shows nothing to the public. A private preview link lets an Admin see it
@@ -1498,6 +1499,8 @@ async function publicCampaignInfo({ campaign_id, preview }) {
     waiting_list: !!campaign.waiting_list,
     queue_open: !!campaign.waiting_list && (placesLeft === 0 || queued > 0),
     tiers, blocks,
+    // A raffle whose draw page is switched on: the buying page links to it (check a ticket number, see the winners).
+    draw: drawPage && drawPage.published ? { path: `/draw.html?c=${campaign.id}` } : null,
   };
 }
 
@@ -2494,7 +2497,7 @@ async function waitingCount(campaign_id) {
 }
 async function publicJoinWaitingList({ campaign_id, email }) {
   if (clientIp && (await rateHit(`wl:${clientIp}`, 3600)) > 10) throw httpError(429, 'Too many attempts from your connection — please try again later.');
-  const { data: c } = await supabase.from('campaigns').select('id, kind, places, active, binned, is_draft, opens_on, closes_on, waiting_list').eq('id', campaign_id).eq('binned', false).eq('public_page_enabled', true).maybeSingle();
+  const { data: c } = await supabase.from('campaigns').select('id, kind, places, active, binned, is_draft, opens_on, closes_on, draw_locked_at, waiting_list').eq('id', campaign_id).eq('binned', false).eq('public_page_enabled', true).maybeSingle();
   if (!c || !c.waiting_list || campaignOpenState(c) !== 'open') throw httpError(404, 'There is no waiting list for this campaign.');
   const v = String(email == null ? '' : email).trim().toLowerCase();
   if (!v || v.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) throw httpError(400, 'Please enter your email address.');

@@ -141,6 +141,8 @@ window.__infoP = (function () {
   .linkbtn { background:none; border:none; color:var(--wine); text-decoration:underline; text-underline-offset:3px; font-size:13.5px; font-weight:600; padding:6px; }
   .found { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:12px; margin-top:8px; border-radius:12px; background:var(--gold-dim); border:1px solid #DCCB98; color:var(--ink); text-decoration:none; font-size:15px; }
   .found span { color:var(--muted); font-size:12.5px; text-align:right; }
+  .drawlink { display:flex; flex:none; align-items:center; justify-content:center; min-height:44px; padding:8px 12px; border-radius:12px; background:var(--gold-dim); border:1px solid #DCCB98; color:var(--pine); font-size:15px; font-weight:700; line-height:1.3; text-align:center; text-decoration:none; }
+  .fatal .drawlink { margin-top:14px; }
   @media (max-height:700px) { .bundleHead { margin:8px 0 6px; } .bundle { padding:7px 2px 6px; } .bundle b { font-size:23px; } }
   .fatal { max-width:480px; margin:40px auto; padding:0 16px; }
   @media (prefers-reduced-motion:reduce) { *, *::before, *::after { animation:none !important; transition:none !important; } .bit { display:none; } }
@@ -247,6 +249,12 @@ function legalSheetsHtml() {
     </div>`;
   return lottery + privacy;
 }
+// The way to the draw page, for anyone holding a ticket (paper or online). Only when the parish has switched that page on.
+// From the buying page it opens in a new tab, so numbers already chosen are not lost.
+function drawLinkHtml(label, sameTab) {
+  if (!info.draw) return '';
+  return `<a class="drawlink" href="${esc(info.draw.path)}"${sameTab ? '' : ' target="_blank" rel="noopener"'}>${esc(label)}</a>`;
+}
 // A full-page message in the same style as the closed page (header, the line, then "Already bought? Find your ticket").
 function statusPageHtml(innerTop, privacyText) {
   return `<div class="fatal"><div class="card">
@@ -254,6 +262,7 @@ function statusPageHtml(innerTop, privacyText) {
     ${info.campaign.tagline ? `<p class="note" style="margin:0 0 4px">${esc(info.campaign.tagline)}</p>` : ''}
     <p class="note">${esc(info.org.name)}</p>
     ${innerTop}
+    ${drawLinkHtml('🎟️ Check your ticket number is in the draw', true)}
     <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--line)">
       <b>Already bought? Find your ticket</b>
       <p class="note" style="margin:4px 0 8px">Type the mobile number or email you used when you bought.</p>
@@ -313,6 +322,7 @@ function closedPageHtml() {
     <p class="note">${esc(info.org.name)}</p>
     <p class="note" style="font-size:18px;margin-top:14px"><b>${esc(when)}</b></p>
     ${info.state === 'closed' ? '<p class="note">Thank you to everyone who took part.</p>' : ''}
+    ${drawLinkHtml(info.state === 'closed' ? '🏆 Check your ticket and see the winners' : '🎟️ Check your ticket number is in the draw', true)}
     <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--line)">
       <b>Already bought? Find your ticket</b>
       <p class="note" style="margin:4px 0 8px">Type the mobile number or email you used when you bought.</p>
@@ -365,6 +375,7 @@ function buildShell() {
         <p class="thanks">💛 ${esc(thank)}</p>
       </header>
       <div class="body">
+        ${drawLinkHtml('🎟️ Already have a ticket? Check it is in the draw')}
         <div class="card tickets">
           <div id="qtyArea"></div>
           ${isRaffle() ? `<div class="seg" id="seg" role="tablist">

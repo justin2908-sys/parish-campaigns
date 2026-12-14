@@ -1773,3 +1773,5 @@ The parish wanted to run the draw online, in a way a cross-section of parishione
 **Office screen:** counts, prizes, lock, draw, winners with names and numbers hidden until asked for.
 **Also:** `netlify.toml` lets the pages reach drand. Migration `20261213000000_raffle_draw.sql`.
 **Tests:** `draw.test.js` (16), `ui-draw.js` (browser).
+
+The buying page of a raffle also links to the draw page (only while that page is switched on): "Already have a ticket? Check it is in the draw", and once sales have closed "Check your ticket and see the winners". Locking the list now also shows the buying page as closed.
