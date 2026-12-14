@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#2E4739">
+<title>Raffle draw</title>
+<link rel="stylesheet" href="/theme.css">
+<style>
+  * { box-sizing:border-box; }
+  [hidden] { display:none !important; }   /* several of the parts that hide are flex or grid boxes, which would otherwise stay on screen */
+  body { margin:0; }
+  header { padding:14px 16px 16px; background:var(--pine); color:#F1F0E7; text-align:center; }
+  header .org { margin:0; font-family:var(--font-caps); font-size:15px; letter-spacing:.05em; color:var(--brass-bright); }
+  header h1 { margin:2px 0 0; font-family:var(--font-head); font-weight:500; font-size:28px; line-height:1.2; }
+  header p.status { margin:6px 0 0; font-size:15px; }
+  main { max-width:640px; margin:0 auto; padding:14px 12px 40px; display:grid; gap:12px; grid-template-columns:minmax(0,1fr); }
+  .card { background:var(--surface); border:1px solid var(--line); border-radius:14px; padding:16px; min-width:0; }
+  .card h2 { margin:0 0 10px; font-family:var(--font-head); font-weight:600; font-size:21px; }
+  .card p { margin:0 0 10px; }
+  .muted { color:var(--slate); font-size:15px; }
+  button.btn { min-height:48px; padding:10px 16px; font:inherit; font-weight:700; font-size:16px; border-radius:12px; border:1.5px solid var(--pine); background:var(--surface); color:var(--pine); cursor:pointer; }
+  button.btn.solid { background:var(--pine); color:#fff; }
+  button.btn:disabled { opacity:.55; cursor:default; }
+  .row { display:flex; flex-wrap:wrap; gap:8px; }
+  .row .btn { flex:1 1 140px; }
+  input#tkt { flex:1 1 150px; min-width:0; min-height:48px; padding:10px 14px; font:inherit; font-size:19px; border:1.5px solid var(--stone); border-radius:12px; background:#fff; color:var(--ink); }
+
+  .stage { background:var(--pine-deep); color:#F3F1E7; border-color:var(--pine-deep); text-align:center; }
+  .stage .what { font-family:var(--font-caps); font-size:18px; color:var(--brass-bright); margin:0 0 12px; }
+  .reels { display:flex; justify-content:center; gap:6px; margin:0 0 12px; }
+  .reel { flex:0 1 54px; min-width:0; height:76px; display:grid; place-items:center; border-radius:10px; background:#F6F3E6; color:var(--pine-deep); font-family:var(--font-head); font-weight:600; font-size:44px; font-variant-numeric:tabular-nums; border:3px solid transparent; }
+  .reel.spin { color:#8b8f86; }
+  .reel.done { border-color:var(--brass-bright); }
+  .stage .note { margin:0; font-size:16px; line-height:1.45; min-height:2.9em; }
+  .stage .row { margin-top:12px; }
+  .stage button.btn { border-color:var(--brass-bright); background:transparent; color:#F3F1E7; }
+  .stage button.btn.solid { background:var(--brass-bright); color:var(--pine-deep); }
+  .practice-flag { display:block; margin:0 0 10px; padding:8px 10px; border-radius:10px; background:var(--warn-dim); color:var(--warn); font-weight:700; font-size:16px; }
+
+  ol.board { list-style:none; margin:0; padding:0; }
+  ol.board li { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 10px; padding:10px 8px; border-bottom:1px solid var(--line); }
+  ol.board li:last-child { border:0; }
+  ol.board .nm { flex:1 1 140px; min-width:0; }
+  ol.board .amt { font-weight:700; }
+  ol.board .tk { font-family:var(--font-head); font-size:26px; font-weight:600; font-variant-numeric:tabular-nums; margin-left:auto; color:var(--pine); }
+  ol.board .tk.none { color:var(--stone); }
+  ol.board li.new { background:var(--brass-dim); border-radius:10px; }
+
+  ol.steps { list-style:none; margin:0; padding:0; counter-reset:s; }
+  ol.steps li { position:relative; padding:0 0 18px 50px; counter-increment:s; }
+  ol.steps li::before { content:counter(s); position:absolute; left:0; top:0; width:36px; height:36px; display:grid; place-items:center; border-radius:50%; border:2px solid var(--pine); color:var(--pine); font-weight:700; background:var(--surface); }
+  ol.steps li.done::before { content:"\2713"; background:var(--pine); color:#fff; }
+  ol.steps li::after { content:""; position:absolute; left:17px; top:40px; bottom:4px; width:2px; background:var(--line); }
+  ol.steps li:last-child { padding-bottom:0; } ol.steps li:last-child::after { display:none; }
+  ol.steps b { display:block; font-size:17px; line-height:36px; }
+  ol.steps span { display:block; font-size:15.5px; color:var(--slate); line-height:1.45; }
+  .code { display:block; margin-top:8px; padding:8px 10px; border-radius:10px; background:var(--paper); color:var(--ink); }
+  .code strong { display:block; font-family:ui-monospace,Consolas,monospace; font-size:20px; letter-spacing:.04em; }
+  .code small { display:block; font-family:ui-monospace,Consolas,monospace; font-size:15px; overflow-wrap:anywhere; color:var(--slate); }
+
+  .answer { margin-top:10px; padding:12px 14px; border-radius:12px; font-size:16.5px; line-height:1.45; }
+  .answer.good { background:var(--good-dim); color:var(--good); } .answer.warn { background:var(--warn-dim); color:var(--warn); } .answer.bad { background:var(--bad-dim); color:var(--bad); } .answer.plain { background:var(--paper); }
+  ul.checks { list-style:none; margin:12px 0 0; padding:0; }
+  ul.checks li { padding:9px 0; border-top:1px solid var(--line); font-size:15.5px; line-height:1.45; overflow-wrap:anywhere; }
+  ul.checks li a { display:inline-block; min-height:28px; }
+  .ok { color:var(--good); font-weight:700; } .no { color:var(--bad); font-weight:700; }
+  details summary { min-height:44px; display:flex; align-items:center; cursor:pointer; font-weight:700; }
+  .numbers { font-family:ui-monospace,Consolas,monospace; font-size:15px; line-height:1.7; overflow-wrap:anywhere; max-height:320px; overflow:auto; padding:10px; background:var(--paper); border-radius:10px; }
+  .pre { white-space:pre-wrap; font-size:15.5px; color:var(--slate); line-height:1.5; }
+
+  body.big main { max-width:1200px; }
+  body.big main > .card:not(.stage):not(.boardcard) { display:none; }
+  body.big .reel { flex-basis:110px; height:150px; font-size:92px; }
+  body.big .stage .what { font-size:30px; }
+  body.big .stage .note { font-size:22px; }
+  body.big ol.board li { font-size:22px; }
+  body.big ol.board .tk { font-size:36px; }
+  @media (min-width:980px) { body.big main { grid-template-columns:minmax(0,1.3fr) minmax(0,1fr); align-items:start; } body.big #bigRow { grid-column:1 / -1; } }
+</style>
+</head>
+<body>
+<header>
+  <p class="org" id="org">&nbsp;</p>
+  <h1 id="title">Raffle draw</h1>
+  <p class="status" id="status" role="status">Loading…</p>
+</header>
+<main id="main" hidden>
+  <section class="card stage" aria-label="The draw">
+    <span class="practice-flag" id="flag" hidden>PRACTICE — this is not the real draw</span>
+    <p class="what" id="what"></p>
+    <div class="reels" id="reels" aria-hidden="true"></div>
+    <p class="note" id="note" role="status" aria-live="polite"></p>
+    <div class="row" id="practiceBtns" hidden>
+      <button class="btn solid" type="button" id="pNext">Draw the next practice prize</button>
+      <button class="btn" type="button" id="pEnd">End practice</button>
+    </div>
+  </section>
+
+  <section class="card boardcard"><h2 id="boardTitle">Winners</h2><ol class="board" id="board"></ol></section>
+
+  <section class="card">
+    <h2>Check your ticket</h2>
+    <form class="row" id="checkForm">
+      <label for="tkt" style="position:absolute;left:-9999px">Your ticket number</label>
+      <input id="tkt" inputmode="text" autocomplete="off" placeholder="Ticket number">
+      <button class="btn solid" type="submit" id="checkBtn" style="flex:0 1 auto">Check</button>
+    </form>
+    <div id="answer" role="status" aria-live="polite"></div>
+  </section>
+
+  <section class="card">
+    <h2>How the draw works</h2>
+    <ol class="steps" id="steps"></ol>
+  </section>
+
+  <section class="card" id="practiceCard" hidden>
+    <h2>Practice draw</h2>
+    <p class="muted" id="practiceText">This is your private practice link from the parish office. A practice draw runs the same calculation on your own phone, with real public numbers and the real list of paid tickets. It changes nothing.</p>
+    <div class="row"><button class="btn solid" type="button" id="pStart">Start a practice draw</button></div>
+  </section>
+
+  <section class="card" id="verifyCard" hidden>
+    <h2>Check the result yourself</h2>
+    <p class="muted">Your phone downloads the locked list, fetches the public numbers straight from the number service (not from us), and works out the winners again.</p>
+    <div class="row"><button class="btn solid" type="button" id="verifyBtn">Check the result</button></div>
+    <ul class="checks" id="checks" aria-live="polite"></ul>
+  </section>
+
+  <section class="card">
+    <details id="listFold"><summary>See every ticket number in the draw</summary><div id="list"></div></details>
+    <details><summary>Prizes and details</summary><div id="about"></div></details>
+  </section>
+
+  <div class="row" id="bigRow"><button class="btn" type="button" id="bigBtn">Big screen (for a projector)</button></div>
+</main>
+<script src="/draw-core.js"></script>
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+const money = (a) => '£' + Number(a).toLocaleString('en-GB', { maximumFractionDigits: 2 });
+const when = (iso) => new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'Europe/London' });
+const shortCode = (print) => print.slice(0, 12).toUpperCase().replace(/(.{4})(?=.)/g, '$1 ');
+const calm = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+const slug = (/^\/draw\/([a-z0-9-]+)\/?$/.exec(location.pathname) || [])[1];
+const params = new URLSearchParams(location.search);
+const QUERY = slug ? { slug } : { campaign_id: params.get('c') };
+if (params.get('practice')) QUERY.practice = params.get('practice');   // the office's private practice link
+
+let live = null, practice = null, busy = false, firstLoad = true, pollTimer = null, spinTimer = null;
+const shown = new Set();   // the real prizes already revealed on this screen
+
+async function api(action, body) {
+  const res = await fetch('/api/' + action, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) { const e = new Error(data.error || 'Something went wrong'); e.status = res.status; throw e; }
+  return data;
+}
+
+// ----- prizes: drawn smallest first; named by size (the biggest is the 1st prize)
+function prizeName(prizes, k) {
+  const place = prizes.length - k + 1;
+  return place === 1 ? '1st prize' : place === 2 ? '2nd prize' : place === 3 ? '3rd prize' : 'Runner-up';
+}
+const current = () => practice || live;
+const revealed = () => practice ? practice.picks : live.picks.filter(p => shown.has(p.k));
+
+function paintBoard(newK) {
+  const d = current(), prizes = d.prizes, done = new Map(revealed().map(p => [p.k, p]));
+  $('boardTitle').textContent = practice ? 'Practice winners' : 'Winners';
+  let html = '';
+  for (let k = prizes.length; k >= 1; k--) {
+    const p = done.get(k);
+    html += `<li class="${k === newK ? 'new' : ''}"><span class="nm">${prizeName(prizes, k)} <span class="amt">${money(prizes[k - 1])}</span></span><span class="tk ${p ? '' : 'none'}">${p ? esc(p.ticket) : '—'}</span></li>`;
+  }
+  $('board').innerHTML = html || '<li class="muted">The prizes have not been entered yet.</li>';
+}
+
+// ----- the reels
+function reels(label, cls) {
+  $('reels').innerHTML = [...label].map(ch => `<span class="reel ${cls || ''}">${esc(ch)}</span>`).join('');
+}
+const digit = () => String(Math.floor(Math.random() * 10));
+function spin(length) {
+  stopSpin();
+  reels('0'.repeat(length || 5), 'spin');
+  if (calm) { reels('?'.repeat(length || 5), 'spin'); return; }
+  spinTimer = setInterval(() => { for (const el of $('reels').querySelectorAll('.spin')) if (/\d/.test(el.dataset.fixed || '0')) el.textContent = digit(); }, 70);
+}
+function stopSpin() { clearInterval(spinTimer); spinTimer = null; }
+async function settle(label) {
+  const boxes = () => $('reels').querySelectorAll('.reel');
+  if (boxes().length !== label.length) spin(label.length);
+  for (let i = 0; i < label.length; i++) {
+    if (!calm) await sleep(i ? 450 : 900);
+    const el = boxes()[i];
+    el.textContent = label[i]; el.className = 'reel done';
+  }
+  stopSpin();
+}
+
+// ----- what the stage says when nothing is moving
+function rest() {
+  if (practice) {
+    const last = practice.picks[practice.picks.length - 1];
+    $('what').textContent = last ? `${prizeName(practice.prizes, last.k)} · ${money(last.amount)}` : 'Practice draw ready';
+    reels(last ? last.ticket : '?????', last ? 'done' : 'spin');
+    $('note').textContent = practice.picks.length >= practice.prizes.length ? 'Practice finished. Nothing here counts.' : `${practice.list.length.toLocaleString('en-GB')} tickets in this practice. Press the button to draw.`;
+    return;
+  }
+  const picks = revealed(), last = picks[picks.length - 1], total = live.prizes.length;
+  if (last) {
+    $('what').textContent = `${prizeName(live.prizes, last.k)} · ${money(last.amount)}`;
+    reels(last.ticket, 'done');
+    $('note').textContent = picks.length >= total ? 'All prizes have been drawn. Congratulations to the winners, and thank you everyone!' : `Winning ticket ${last.ticket}. ${total - picks.length} still to draw.`;
+  } else {
+    $('what').textContent = live.locked_at ? 'Ready to draw' : 'The draw has not started';
+    reels('?????', 'spin');
+    $('note').textContent = live.locked_at ? `The list is locked with ${live.entry_count.toLocaleString('en-GB')} tickets. Waiting for the first draw.` : 'Winning ticket numbers will appear here.';
+  }
+}
+function paintStatus() {
+  const d = live, done = d.picks.length, total = d.prizes.length;
+  $('status').textContent = done && done >= total ? 'The draw is complete' : d.pending || done ? 'The draw is happening now' : d.locked_at ? 'Ticket sales are closed. The list is locked.' : d.sales_open ? 'Tickets are still on sale' : 'Ticket sales are closed';
+}
+
+// ----- how it works, with today's facts filled in
+function paintSteps() {
+  const d = practice ? { locked_at: practice.at, fingerprint: practice.print, entry_count: practice.list.length, picks: practice.picks, prizes: practice.prizes } : live;
+  const all = d.prizes.length && d.picks.length >= d.prizes.length;
+  const last = d.picks[d.picks.length - 1];
+  const lock = d.locked_at
+    ? `<span class="code">${practice ? 'Practice list' : 'Locked ' + esc(when(d.locked_at))} · ${d.entry_count.toLocaleString('en-GB')} tickets<strong>${shortCode(d.fingerprint)}</strong><small>${d.fingerprint}</small></span>` : '';
+  const num = last ? `<span class="code">Latest used: public number #${last.round}<small>${esc(last.randomness)}</small></span>` : '';
+  const li = (done, title, text, extra) => `<li class="${done ? 'done' : ''}"><b>${title}</b><span>${text}</span>${extra || ''}</li>`;
+  $('steps').innerHTML =
+    li(!!d.locked_at, 'Lock the list', 'Ticket sales close. Every paid ticket number is frozen into one list, and the list gets a “fingerprint”: a code that changes completely if even one ticket is added, removed or altered. Write it down — anyone can compare it later.', lock) +
+    li(d.picks.length > 0, 'Name a number nobody knows yet', 'When a prize button is pressed, the system names a number that a public service called drand will publish a few seconds later. drand is run jointly by several independent organisations, including Cloudflare. Nobody, including the church, can know it or choose it.', num) +
+    li(d.picks.length > 0, 'Calculate the winner', 'The fingerprint, that public number and the prize number are put through a standard calculation (SHA-256) that points to one ticket. Every ticket still in the draw has the same chance. A ticket can win only once.') +
+    li(all, 'Show it, and keep it', 'The winning number appears on this page and stays. The system does not allow a result to be changed or drawn again.');
+}
+function paintAbout() {
+  const d = live, c = d.campaign;
+  $('about').innerHTML = `${c.details_text ? `<p class="pre">${esc(c.details_text)}</p>` : ''}${c.price ? `<p class="muted">Tickets: ${money(c.price)} each. You must be 18 or over.</p>` : ''}
+    ${d.org.lottery ? `<p class="muted">Small society lottery registration ${esc(d.org.lottery.number)}${d.org.lottery.authority ? ' with ' + esc(d.org.lottery.authority) : ''}.</p>` : ''}
+    <p class="muted">Only ticket numbers are shown here. The parish office contacts the winners.</p>
+    ${d.history.length ? `<p class="muted"><b>History</b><br>${d.history.map(h => h.what === 'locked' ? `${esc(when(h.at))}: list locked, ${h.entry_count} tickets, code ${shortCode(h.fingerprint)}` : `${esc(when(h.at))}: list unlocked — ${esc(h.reason)}`).join('<br>')}</p>` : ''}`;
+}
+function paintAll() {
+  paintStatus(); paintSteps(); paintBoard(); paintAbout();
+  $('verifyCard').hidden = !!practice || !live.picks.length;
+  if (!busy) rest();
+}
+
+// Practice is only for people who were sent the private link, and only until the real list is locked.
+function paintPracticeCard() {
+  $('practiceCard').hidden = !(live.practice || live.practice_closed);
+  $('pStart').hidden = !live.practice;
+  if (live.practice_closed) $('practiceText').textContent = 'Practice is closed: the real list is now locked.';
+}
+
+// ----- following the real draw
+async function apply(next) {
+  const started = live && (next.pending || next.picks.length > live.picks.length);
+  const locksChanged = live && next.locked_at !== live.locked_at;
+  live = next;
+  $('org').textContent = live.org.name; $('title').textContent = live.campaign.name + ' — draw';
+  document.title = live.campaign.name + ' — draw';
+  $('main').hidden = false;
+  if (locksChanged) { shown.clear(); $('checks').innerHTML = ''; $('answer').innerHTML = ''; }
+  if (firstLoad) { live.picks.forEach(p => shown.add(p.k)); firstLoad = false; }
+  paintPracticeCard();
+  if (busy) return;   // an animation is running: the next look catches up
+  if (practice && (started || !live.practice)) endPractice(started ? 'The real draw has started.' : 'The real list is now locked, so practice has closed.');
+  if (practice) { paintStatus(); return; }
+  const fresh = live.picks.filter(p => !shown.has(p.k));
+  if (fresh.length) {
+    busy = true;
+    for (const p of fresh) {
+      $('what').textContent = `${prizeName(live.prizes, p.k)} · ${money(p.amount)}`;
+      $('note').textContent = 'And the winning ticket is…';
+      if (!spinTimer) spin(p.ticket.length);
+      await settle(p.ticket);
+      shown.add(p.k);
+      $('note').textContent = `Winning ticket ${p.ticket}!`;
+      paintBoard(p.k); paintSteps(); paintStatus(); $('verifyCard').hidden = false; paintAbout();
+      await sleep(2500);
+    }
+    busy = false;
+    rest();
+    return;
+  }
+  paintAll();
+  if (live.pending) {
+    $('what').textContent = `Drawing: ${prizeName(live.prizes, live.pending.k)} · ${money(live.pending.amount)}`;
+    spin(5);
+    $('note').textContent = `Waiting for public number #${live.pending.round}…`;
+  }
+}
+function wait() {
+  if (document.hidden) return 20000;
+  if (live && live.pending) return 1500;
+  if (live && live.locked_at && live.picks.length < live.prizes.length) return 4000;
+  return 30000;
+}
+async function poll() {
+  clearTimeout(pollTimer);
+  try { await apply(await api('public_draw', QUERY)); }
+  catch (e) {
+    if (!live) { $('status').textContent = e.status === 404 ? 'The draw page is not open yet. Please come back later.' : 'Could not load the page. Trying again…'; }
+  }
+  pollTimer = setTimeout(poll, wait());
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
+
+// ----- practice: the same steps, on this phone only
+async function startPractice() {
+  if (busy || !live.practice) return;
+  const btn = $('pStart'); btn.disabled = true; btn.textContent = 'Getting the list…';
+  try {
+    const { tickets } = await api('public_draw_list', { campaign_id: live.campaign.id });
+    if (!tickets.length) throw new Error('There are no paid tickets to practise with yet.');
+    const prizes = live.prizes.length ? live.prizes : [100, 300, 500];
+    const list = DrawCore.sortTickets(tickets);
+    practice = { at: new Date().toISOString(), list, print: await DrawCore.fingerprint(list), prizes, picks: [] };
+    $('flag').hidden = false; $('practiceBtns').hidden = false; $('pNext').disabled = false;
+    paintAll();
+    document.querySelector('.stage').scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'start' });
+  } catch (e) { alertNote(e.message); }
+  btn.disabled = false; btn.textContent = 'Start a practice draw';
+}
+function alertNote(text) { $('note').textContent = text; document.querySelector('.stage').scrollIntoView({ block: 'start' }); }
+function endPractice(message) {
+  practice = null; stopSpin();
+  $('flag').hidden = true; $('practiceBtns').hidden = true;
+  paintAll();
+  if (message) $('note').textContent = message;
+}
+async function practiceNext() {
+  if (busy || !practice || practice.picks.length >= practice.prizes.length) return;
+  busy = true; $('pNext').disabled = true; $('pEnd').disabled = true;
+  const p = practice, k = p.picks.length + 1, amount = p.prizes[k - 1];
+  $('what').textContent = `Practice: ${prizeName(p.prizes, k)} · ${money(amount)}`;
+  spin(5);
+  let failed = '';
+  try {
+    $('note').textContent = 'Asking which public number comes next…';
+    const latest = await DrawCore.latestRound(fetch.bind(window));
+    if (!latest) throw new Error('Could not reach the public number service. Check your signal and try again.');
+    const round = latest + 2;
+    $('note').textContent = `Waiting for public number #${round}, which does not exist yet…`;
+    let randomness = null;
+    for (let i = 0; i < 15 && !randomness; i++) { await sleep(i ? 1000 : 5000); randomness = await DrawCore.fetchRound(round, fetch.bind(window)); }
+    if (!randomness) throw new Error('The public number has not arrived. Please try again.');
+    const ticket = await DrawCore.winner(p.list, p.print, randomness, k, new Set(p.picks.map(x => x.ticket)));
+    $('note').textContent = 'Got it. Calculating…';
+    await settle(ticket);
+    p.picks.push({ k, amount, ticket, round, randomness });
+    paintBoard(k); paintSteps();
+    $('note').textContent = `Practice winner: ticket ${ticket}. Public number #${round}.`;
+  } catch (e) { failed = e.message; stopSpin(); $('note').textContent = failed; }
+  busy = false; $('pEnd').disabled = false;
+  $('pNext').disabled = practice.picks.length >= practice.prizes.length;
+}
+
+// ----- check one ticket
+async function checkTicket(e) {
+  e.preventDefault();
+  const out = $('answer'), say = (cls, html) => { out.innerHTML = `<div class="answer ${cls}">${html}</div>`; };
+  const ticket = $('tkt').value.trim();
+  if (!ticket) return say('warn', 'Type the number on your ticket.');
+  $('checkBtn').disabled = true; say('plain', 'Looking…');
+  try {
+    const r = await api('public_draw_check', { campaign_id: live.campaign.id, ticket });
+    const t = `<b>${esc(r.ticket || ticket)}</b>`, done = live.prizes.length && live.picks.length >= live.prizes.length;
+    if (!r.found) say('bad', `There is no ticket ${t} in this raffle. Please check the number.`);
+    else if (r.won) say('good', `🎉 Ticket ${t} has won <b>${money(r.won)}</b>! The parish office will be in touch.`);
+    else if (r.status === 'in' && r.locked) say(done ? 'plain' : 'good', done ? `Ticket ${t} was in the draw. It did not win this time — thank you for supporting the church.` : `Ticket ${t} is in the draw ✓ It has not won a prize so far.`);
+    else if (r.status === 'in') say('good', `Ticket ${t} is paid for and will be in the draw ✓`);
+    else if (r.status === 'out') say('warn', `Ticket ${t} is not in the locked list. Please contact the parish office.`);
+    else if (r.status === 'not_paid') say('warn', `Ticket ${t} is sold, but the money has not been recorded yet. It is not in the draw until it is. Please tell the parish office.`);
+    else say('warn', `Ticket ${t} is not recorded as sold, so it is not in the draw. If you have this ticket, please tell the parish office.`);
+  } catch (err) { say('bad', esc(err.message)); }
+  $('checkBtn').disabled = false;
+}
+
+// ----- do it all again, on this phone, and compare
+async function verify() {
+  const out = $('checks'), btn = $('verifyBtn');
+  btn.disabled = true; out.innerHTML = '';
+  const add = (html) => { const li = document.createElement('li'); li.innerHTML = html; out.appendChild(li); };
+  const mark = (ok) => ok ? '<span class="ok">✓</span>' : '<span class="no">✗ DOES NOT MATCH</span>';
+  let good = true;
+  try {
+    const d = live;
+    const { tickets } = await api('public_draw_list', { campaign_id: d.campaign.id });
+    const list = DrawCore.sortTickets(tickets), print = await DrawCore.fingerprint(list);
+    good = print === d.fingerprint;
+    add(`${mark(good)} The list has ${list.length.toLocaleString('en-GB')} tickets and its fingerprint is <b>${shortCode(print)}</b>, ${good ? 'the same as' : 'not the same as'} when it was locked.`);
+    const taken = new Set();
+    for (const p of [...d.picks].sort((a, b) => a.k - b.k)) {
+      const randomness = await DrawCore.fetchRound(p.round, fetch.bind(window));
+      if (!randomness) { good = false; add(`Could not fetch public number #${p.round}. Please try again.`); continue; }
+      const later = DrawCore.roundTime(p.round) > Date.parse(d.locked_at);
+      const ticket = await DrawCore.winner(list, print, randomness, p.k, taken);
+      const ok = randomness === p.randomness && ticket === p.ticket && later;
+      good = good && ok; taken.add(p.ticket);
+      add(`${mark(ok)} ${prizeName(d.prizes, p.k)} ${money(p.amount)}: <a href="${DrawCore.roundUrl(DrawCore.BEACON.relays[0], p.round)}" target="_blank" rel="noopener">public number #${p.round}</a>, published ${esc(when(DrawCore.roundTime(p.round)))} (${later ? 'after' : 'NOT after'} the list was locked), gives ticket <b>${esc(ticket)}</b>.`);
+    }
+    add(good ? '<span class="ok">Everything matches.</span> These are exactly the results the locked list and the public numbers give.' : '<span class="no">Something does not match.</span> Please tell the parish office.');
+  } catch (e) { add(`<span class="no">${esc(e.message)}</span>`); }
+  btn.disabled = false;
+}
+
+async function showList() {
+  if (!$('listFold').open) return;
+  $('list').innerHTML = '<p class="muted">Getting the list…</p>';
+  try {
+    const r = await api('public_draw_list', { campaign_id: live.campaign.id });
+    $('list').innerHTML = `<p class="muted">${r.tickets.length.toLocaleString('en-GB')} tickets${r.locked ? ' in the locked list' : ' paid for so far (the list is not locked yet)'}.</p><div class="numbers" tabindex="0">${r.tickets.map(esc).join(' · ')}</div>`;
+  } catch (e) { $('list').innerHTML = `<p class="muted">${esc(e.message)}</p>`; }
+}
+
+$('checkForm').addEventListener('submit', checkTicket);
+$('pStart').addEventListener('click', startPractice);
+$('pNext').addEventListener('click', practiceNext);
+$('pEnd').addEventListener('click', () => endPractice('Practice ended.'));
+$('verifyBtn').addEventListener('click', verify);
+$('listFold').addEventListener('toggle', showList);
+$('bigBtn').addEventListener('click', () => {
+  const on = document.body.classList.toggle('big');
+  $('bigBtn').textContent = on ? 'Leave big screen' : 'Big screen (for a projector)';
+  try { if (on) document.documentElement.requestFullscreen().catch(() => {}); else if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); } catch { /* not offered here */ }
+});
+poll();
+</script>
+</body>
+</html>

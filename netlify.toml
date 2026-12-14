@@ -20,7 +20,7 @@
 [[headers]]
   for = "/*"
   [headers.values]
-    Content-Security-Policy = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.supabase.co; connect-src 'self' https://images.sumup.com; worker-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
+    Content-Security-Policy = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.supabase.co; connect-src 'self' https://images.sumup.com https://api.drand.sh https://drand.cloudflare.com https://api2.drand.sh https://api3.drand.sh; worker-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
     X-Frame-Options = "DENY"
     X-Content-Type-Options = "nosniff"
     Referrer-Policy = "strict-origin-when-cross-origin"
@@ -66,4 +66,10 @@
 [[redirects]]
   from = "/donate/*"
   to = "/donate.html"
+  status = 200
+
+# The raffle draw page, at /draw/<address>.
+[[redirects]]
+  from = "/draw/*"
+  to = "/draw.html"
   status = 200

@@ -704,19 +704,21 @@ function campaignOpenState(c) {
   if (c.binned) return 'unavailable';
   if (c.is_draft) return 'draft';
   if (!c.active) return 'inactive';
+  if (c.draw_locked_at) return 'closed';   // the list for the prize draw is frozen: no more tickets
   const today = ukToday();
   if (c.opens_on && today < c.opens_on) return 'not_open';
   if (c.closes_on && today > c.closes_on) return 'closed';
   return 'open';
 }
 function notOpenMessage(c, state) {
+  if (c.draw_locked_at) return 'Ticket sales have closed for the prize draw.';
   if (state === 'not_open') return `This opens on ${formatDay(c.opens_on)}.`;
   if (state === 'closed') return `This closed on ${formatDay(c.closes_on)}.`;
   return 'This campaign is not available for purchase right now.';
 }
 // The campaign a public visitor is allowed to act on right now (look up numbers, buy), or a refusal.
 async function openPublicCampaign(campaign_id, preview) {
-  const { data: c } = await supabase.from('campaigns').select('id, active, binned, is_draft, opens_on, closes_on').eq('id', campaign_id).eq('public_page_enabled', true).maybeSingle();
+  const { data: c } = await supabase.from('campaigns').select('id, active, binned, is_draft, opens_on, closes_on, draw_locked_at').eq('id', campaign_id).eq('public_page_enabled', true).maybeSingle();
   const state = c ? campaignOpenState(c) : 'unavailable';
   // A private preview link may look numbers up on a campaign that isn't open yet; buying is never allowed from it.
   if (state !== 'open' && !(c && !c.binned && preview && validPreviewToken(preview, campaign_id))) {
@@ -1259,6 +1261,7 @@ async function recordSale(session, { campaign_id, tier_counts, ticket_numbers, a
   if (campaign.public_only) throw httpError(400, 'This campaign is online only, so it cannot be sold in person. Nothing has been recorded.');
   // A campaign takes sales only while it is open: opened (not a draft), switched on, and between its dates.
   const openState = campaignOpenState(campaign);
+  if (campaign.draw_locked_at) throw httpError(400, 'Ticket sales have closed for the prize draw. Nothing has been recorded.');
   if (openState !== 'open') {
     throw httpError(400, openState === 'not_open' ? `Sales for this campaign open on ${formatDay(campaign.opens_on)}.`
       : openState === 'closed' ? `Sales for this campaign closed on ${formatDay(campaign.closes_on)}.`
@@ -1874,11 +1877,13 @@ function parseContact(raw, emptyMessage) {
 // server-side (not just a client-side timer) so the window can't be bypassed: only the
 // selling seller, only within UNDO_WINDOW_SECONDS, only before reconciliation touches it.
 const UNDO_WINDOW_SECONDS = 15; // a little more than the 8s countdown the UI shows, for network latency
+const DRAW_LOCKED_NO_CANCEL = 'The list for the prize draw is locked, so this sale cannot be cancelled.';
 async function undoSale(session, { payment_id }) {
   requireRole(session, ['seller', 'admin', 'superadmin']);
-  const { data: payment } = await supabase.from('payments').select('*').eq('id', payment_id).single();
+  const { data: payment } = await supabase.from('payments').select('*, campaigns!inner(draw_locked_at)').eq('id', payment_id).single();
   if (!payment) throw httpError(404, 'Payment not found');
   if (payment.seller_id !== session.uid) throw httpError(403, 'You can only undo a sale you made yourself');
+  if (payment.campaigns && payment.campaigns.draw_locked_at) throw httpError(400, DRAW_LOCKED_NO_CANCEL);
   if (payment.method === 'link') throw httpError(400, "A pay-by-link sale can't be undone — the link has already been created. Ask an Admin to Void it.");
   if (payment.status === 'void') throw httpError(400, 'Already voided');
   if (payment.cash_recon_batch_id) throw httpError(400, 'This sale has already been reconciled — ask an Admin to Void it instead.');
@@ -1983,9 +1988,10 @@ async function logLinkShared(session, { payment_id, channel }) {
 async function voidSale(session, { payment_id, reason }) {
   requireOrgRole(session, ['admin', 'superadmin', 'finance']);
   if (!reason || !reason.trim()) throw httpError(400, 'A void reason is required');
-  const { data: payment } = await supabase.from('payments').select('*, campaigns!inner(org_id)').eq('id', payment_id).single();
+  const { data: payment } = await supabase.from('payments').select('*, campaigns!inner(org_id, draw_locked_at)').eq('id', payment_id).single();
   if (!payment || payment.campaigns.org_id !== session.org_id) throw httpError(404, 'Payment not found');
   if (payment.status === 'void') throw httpError(400, 'Already voided');
+  if (payment.campaigns.draw_locked_at) throw httpError(400, DRAW_LOCKED_NO_CANCEL);
   if (payment.method === 'link') {
     const status = await syncCheckout(payment);
     const paidMsg = "This has been paid via SumUp — a paid Pay by Link sale can't be voided here. Refund it directly in SumUp if needed.";
@@ -2327,9 +2333,10 @@ async function cancelSumupCheckout(checkoutId) {
 async function resendPayment(session, { payment_id }) {
   requireOrgRole(session, ['seller', 'admin', 'superadmin', 'finance']);
   const isSeller = sellsTickets(session);
-  const { data: payment } = await supabase.from('payments').select('*, campaigns!inner(org_id, name)').eq('id', payment_id).single();
+  const { data: payment } = await supabase.from('payments').select('*, campaigns!inner(org_id, name, draw_locked_at)').eq('id', payment_id).single();
   if (!payment || payment.campaigns.org_id !== session.org_id) throw httpError(404, 'Payment not found');
   if (isSeller && payment.seller_id !== session.uid) throw httpError(403, 'You can only resend a link for your own sale.');
+  if (payment.campaigns.draw_locked_at) throw httpError(400, 'Ticket sales have closed for the prize draw.');
   if (payment.method !== 'link') throw httpError(400, 'Only pay-by-link sales can have their link resent');
   if (payment.status === 'paid' || payment.status === 'void') throw httpError(400, `Cannot resend — this payment is already ${payment.status}`);
   const { data: regOnPayment } = await supabase.from('registrations').select('id').eq('payment_id', payment.id).maybeSingle();
@@ -3422,6 +3429,7 @@ const actions = {
 };
 
 const READ_ONLY_PUBLIC = new Set(['public_campaign_info', 'public_check_ticket', 'public_check_tickets']);
+const UNLIMITED_PUBLIC = new Set();   // no per-visitor ceiling: the draw page, which a whole hall on one wifi refreshes every few seconds
 
 exports.handler = async (event) => {
   if (event.httpMethod !== 'POST') return json(405, { error: 'POST only' });
@@ -3452,7 +3460,9 @@ exports.handler = async (event) => {
     // A logged-in request must still belong to an active account with the password the token was made for.
     if (session && !isPublic && action !== 'sumup_webhook') await assertSessionLive(session, { skipConsent: action === 'accept_consent' });
     let result;
-    if (isPublic && READ_ONLY_PUBLIC.has(action)) {
+    if (isPublic && UNLIMITED_PUBLIC.has(action)) {
+      result = await fn(session, body);
+    } else if (isPublic && READ_ONLY_PUBLIC.has(action)) {
       // Pure look-ups change nothing, so the flood check and the look-up run at the same time
       // (a flooder simply gets the 429 and the answer is thrown away) — saves a database round trip.
       const [hits, r] = await Promise.all([rateHit(`pub:req:${clientIp}`, PUBLIC_REQ_WINDOW_SECONDS), fn(session, body).then(v => ({ v }), e => ({ e }))]);
@@ -3646,10 +3656,10 @@ async function publicGatewayBuild({ slug }) {
   if (!org || !org.gateway_enabled) throw httpError(404, 'This page is not available.');
   const tz = gwValidTimezone(org.timezone) ? org.timezone : 'Europe/London';
   const now = new Date(), today = gwToday(tz, now);
-  const [linksRes, annsRes, campsRes, itemsRes, orders, daily, shopRow, listingsRow, candlesRow, donationRow] = await Promise.all([
+  const [linksRes, annsRes, campsRes, itemsRes, orders, daily, shopRow, listingsRow, candlesRow, donationRow, drawRes] = await Promise.all([
     supabase.from('gateway_links').select('position, label, sub, url').eq('org_id', org.id).order('position'),
     supabase.from('gateway_announcements').select('message, link_url, urgent, starts_at, ends_at, created_at').eq('org_id', org.id).lte('starts_at', now.toISOString()).order('created_at', { ascending: false }).limit(50),
-    supabase.from('campaigns').select('id, name, kind, active, binned, is_draft, public_page_enabled, opens_on, closes_on, places, waiting_list, gateway_cta').eq('org_id', org.id).eq('listed_on_gateway', true).eq('binned', false),
+    supabase.from('campaigns').select('id, name, kind, active, binned, is_draft, public_page_enabled, opens_on, closes_on, places, waiting_list, gateway_cta, draw_locked_at').eq('org_id', org.id).eq('listed_on_gateway', true).eq('binned', false),
     supabase.from('gateway_items').select('id, section, label, url, cta, starts_on, ends_on').eq('org_id', org.id).eq('listed', true),
     gwOrders(org.id),
     gwDaily(org, today),
@@ -3657,11 +3667,12 @@ async function publicGatewayBuild({ slug }) {
     listingSettings(org.id),
     candleSettings(org.id),
     donationSettings(org.id),
+    supabase.from('raffle_draws').select('campaign_id').eq('org_id', org.id).eq('published', true).limit(1),
   ]);
   const wording = GATEWAY_WORDING[GATEWAY_VERTICAL];
   const live = (annsRes.data || []).find(a => !a.ends_at || new Date(a.ends_at) > now);   // newest one that has started and not ended
   // Only a campaign with a working public page is listed: a registration form, or tickets sold online.
-  const open = (campsRes.data || []).filter(c => c.public_page_enabled && gwOpenState(c, today) === 'open');
+  const open = (campsRes.data || []).filter(c => c.public_page_enabled && !c.draw_locked_at && gwOpenState(c, today) === 'open');
   // Every campaign, and every question about it, is asked of the database at the same moment (one wait, not one after another).
   const built = await Promise.all(open.map(async (c) => {
     const isReg = c.kind === 'registration', isRaffle = c.kind === 'raffle';
@@ -3690,6 +3701,7 @@ async function publicGatewayBuild({ slug }) {
   return {
     org: { name: org.display_name || org.name, address: org.address || null, contact_email: org.contact_email || null, timezone: tz, phone: org.gateway_phone || null, hours: org.gateway_hours || null, whatsapp: org.gateway_whatsapp || null },
     daily,
+    draw: (drawRes.data || []).length ? { path: `/draw/${s}` } : null,   // the raffle draw page, once the office shows it
     candles: candlesRow && candlesRow.enabled && candleActiveAltars(candlesRow).length ? { path: `/candles/${s}` } : null,   // Light a Candle, only while it is open
     donate: donationRow && donationRow.enabled ? { path: `/donate/${s}`, position: Number(donationRow.door_position) || 1 } : null,   // "Make a Donation", the first door on the page, only while it is open
     listings: listingsRow && listingsRow.enabled ? { path: `/listings/${s}` } : null,   // the Listings shortcut, only while it is open
@@ -5948,3 +5960,287 @@ async function statementGet(session, { preset, from, to } = {}) {
 Object.assign(actions, {
   statement_get: (s, b) => statementGet(s, b),
 });
+
+// ---------- the raffle prize draw ----------
+// Lock the list (sales close, the tickets in the draw are frozen and fingerprinted), then one press per prize. Each press names a
+// FUTURE round of a public random number service; the winner is worked out from that number and the frozen list by
+// public/draw-core.js, the same file the public page uses to practise and to check. Nobody can choose or repeat a result,
+// and the database refuses to change one. Only a SuperAdmin (or Priest) can lock or draw.
+const Draw = require('../../public/draw-core.js');
+const DRAW_ROUNDS_AHEAD = 2;   // the public number named is 3 to 6 seconds in the future
+const DRAW_MAX_PRIZES = 50;
+
+async function drawCampaign(session, campaign_id) {
+  requireOrgRole(session, ['superadmin']);
+  const { data: c } = await supabase.from('campaigns').select('*').eq('id', campaign_id).eq('org_id', session.org_id).eq('binned', false).maybeSingle();
+  if (!c) throw httpError(404, 'Campaign not found');
+  if (c.kind !== 'raffle') throw httpError(400, 'Only a raffle has a prize draw.');
+  return c;
+}
+const DRAW_COLUMNS = 'campaign_id, org_id, published, prizes, locked_at, fingerprint, entry_count, log';
+async function drawRow(campaign_id, columns) {
+  const { data, error } = await supabase.from('raffle_draws').select(columns || DRAW_COLUMNS).eq('campaign_id', campaign_id).maybeSingle();
+  if (error) throw httpError(500, error.message);
+  return data || null;
+}
+async function drawEnsureRow(c) {
+  const row = await drawRow(c.id);
+  if (row) return row;
+  const { error } = await supabase.from('raffle_draws').insert({ campaign_id: c.id, org_id: c.org_id, published: false, prizes: [], log: [] });
+  if (error && error.code !== '23505') throw httpError(500, error.message);
+  return drawRow(c.id);
+}
+async function drawPicks(campaign_id) {
+  const { data, error } = await supabase.from('raffle_draw_picks').select('*').eq('campaign_id', campaign_id).order('k');
+  if (error) throw httpError(500, error.message);
+  return data || [];
+}
+// Who is in the draw right now: a ticket that has been PAID FOR and not refunded in full.
+async function drawTickets(campaign_id) {
+  const [blocksRes, tickets, payments] = await Promise.all([
+    supabase.from('ticket_blocks').select('id, number_prefix').eq('campaign_id', campaign_id),
+    fetchAll(() => supabase.from('tickets').select('ticket_number, block_id, status, payment_id').eq('campaign_id', campaign_id).neq('status', 'unsold').order('ticket_number')),
+    fetchAll(() => supabase.from('payments').select('id, status, amount, refund_amount').eq('campaign_id', campaign_id).order('id')),
+  ]);
+  const prefix = Object.fromEntries((blocksRes.data || []).map(b => [b.id, b.number_prefix || '']));
+  const pay = new Map(payments.map(p => [p.id, p]));
+  const eligible = [], counts = { eligible: 0, cash_pending: 0, online_pending: 0 };
+  for (const t of tickets) {
+    const p = pay.get(t.payment_id);
+    if (t.status === 'cash_pending') counts.cash_pending++;
+    else if (t.status === 'held') counts.online_pending++;
+    else if (t.status === 'paid' && p && p.status === 'paid' && !(Number(p.refund_amount) > 0 && Number(p.refund_amount) >= Number(p.amount))) {
+      eligible.push({ label: `${prefix[t.block_id] || ''}${t.ticket_number}`, payment_id: t.payment_id });
+    }
+  }
+  counts.eligible = eligible.length;
+  return { eligible, counts };
+}
+// Before the list is frozen, every online payment still open is settled: paid ones are in, unpaid ones are closed at SumUp so nobody can pay afterwards.
+async function drawCloseOnlinePayments(campaign_id) {
+  const { data: open } = await supabase.from('payments').select('*').eq('campaign_id', campaign_id).eq('method', 'link').eq('status', 'pending').limit(200);
+  const settle = async (p) => {
+    const stillOpen = 'An online payment is still being made. Please try locking again in a few minutes.';
+    let status;
+    try {
+      status = await syncCheckout(p);
+      if (status === 'pending' && p.sumup_checkout_id) {
+        const cancelled = await cancelSumupCheckout(p.sumup_checkout_id);
+        status = await syncCheckout(p);
+        if (status === 'pending' && !cancelled.ok) throw httpError(409, stillOpen);
+      }
+    } catch (e) { throw e.status === 409 ? e : httpError(502, 'An online payment could not be checked with SumUp. Please try again in a minute.'); }
+    if (status === 'pending') await abortSale(p.id, 'ticket sales closed for the prize draw');
+  };
+  for (let i = 0; i < (open || []).length; i += 5) await Promise.all(open.slice(i, i + 5).map(settle));
+}
+function drawPrizes(list) {
+  if (!Array.isArray(list)) throw httpError(400, 'Enter the prize amounts.');
+  const amounts = list.map(Number);
+  if (!amounts.length || amounts.length > DRAW_MAX_PRIZES) throw httpError(400, `Enter between 1 and ${DRAW_MAX_PRIZES} prizes.`);
+  if (amounts.some(a => !(a > 0) || a > 25000)) throw httpError(400, 'Each prize must be an amount in pounds, up to £25,000.');
+  return amounts.map(a => Math.round(a * 100) / 100).sort((a, b) => a - b);   // drawn smallest first, so it builds to the top prize
+}
+
+// Finishes a press whose public number has now been published. It gives the same answer whoever runs it, however often.
+async function drawSettle(campaign_id, picks) {
+  const open = picks.find(p => !p.ticket);
+  if (!open || Date.now() < Draw.roundTime(Number(open.round))) return picks;
+  const randomness = await Draw.fetchRound(Number(open.round), fetch);
+  if (!randomness) return picks;
+  const row = await drawRow(campaign_id, 'entries, entry_payments, fingerprint');
+  const taken = new Set(picks.filter(p => p.ticket).map(p => p.ticket));
+  const ticket = await Draw.winner(row.entries, row.fingerprint, randomness, open.k, taken);
+  const { error } = await supabase.from('raffle_draw_picks').update({ ticket, randomness, payment_id: (row.entry_payments || {})[ticket] || null, drawn_at: new Date().toISOString() }).eq('id', open.id).is('ticket', null);
+  if (error) throw httpError(500, error.message);
+  return drawPicks(campaign_id);
+}
+
+// Practice draws are for the people the office chooses, not the public at large (a cropped picture of a practice "winner" could go round as
+// real). The office copies a private link carrying this key; it stops working once the real list is locked. Practice changes nothing.
+const drawPracticeKey = (campaign_id) => crypto.createHmac('sha256', SESSION_SECRET).update(`draw-practice:${campaign_id}`).digest('base64url').slice(0, 20);
+// The office's view: counts before locking, and who the winners are afterwards.
+async function drawAdmin(c) {
+  const row = (await drawRow(c.id)) || { published: false, prizes: [], log: [] };
+  const [picks, org] = await Promise.all([
+    drawPicks(c.id).then(p => drawSettle(c.id, p)),
+    supabase.from('organizations').select('slug').eq('id', c.org_id).maybeSingle().then(r => r.data),
+  ]);
+  const counts = row.locked_at ? null : (await drawTickets(c.id)).counts;
+  const ids = picks.map(p => p.payment_id).filter(Boolean);
+  const { data: pays } = ids.length ? await supabase.from('payments').select('id, payer_name, contact_value, method, seller_id').in('id', ids) : { data: [] };
+  const sellerIds = [...new Set((pays || []).map(p => p.seller_id).filter(Boolean))];
+  const { data: sellers } = sellerIds.length ? await supabase.from('users').select('id, name').in('id', sellerIds) : { data: [] };
+  const sellerName = new Map((sellers || []).map(u => [u.id, u.name]));
+  const payOf = new Map((pays || []).map(p => [p.id, p]));
+  return {
+    campaign: { id: c.id, name: c.name }, slug: org ? org.slug : null,
+    practice_key: row.locked_at ? null : drawPracticeKey(c.id),
+    published: !!row.published, prizes: (row.prizes || []).map(Number), locked_at: row.locked_at || null, fingerprint: row.fingerprint || null, entry_count: row.entry_count || null, counts,
+    picks: picks.map(p => {
+      const pay = payOf.get(p.payment_id);
+      return { k: p.k, amount: Number(p.amount), ticket: p.ticket || null, round: Number(p.round), drawn_at: p.drawn_at || null,
+        winner: pay ? { name: pay.payer_name || '', contact: pay.contact_value || '', sold_by: pay.seller_id ? sellerName.get(pay.seller_id) || '' : 'Bought online' } : null };
+    }),
+  };
+}
+async function drawGet(session, { campaign_id }) { return drawAdmin(await drawCampaign(session, campaign_id)); }
+async function drawSave(session, { campaign_id, prizes, published }) {
+  const c = await drawCampaign(session, campaign_id);
+  const row = await drawEnsureRow(c);
+  const patch = {};
+  if (prizes !== undefined) {
+    if (row.locked_at) throw httpError(400, 'The list is locked, so the prizes cannot be changed.');
+    patch.prizes = drawPrizes(prizes);
+  }
+  if (published !== undefined) patch.published = !!published;
+  if (Object.keys(patch).length) {
+    const { error } = await supabase.from('raffle_draws').update(patch).eq('campaign_id', c.id);
+    if (error) throw httpError(500, error.message);
+  }
+  return drawAdmin(c);
+}
+// cash_pending: the number of uncounted cash tickets the person was shown and agreed to leave out. If it has changed, they are asked again.
+async function drawLock(session, { campaign_id, cash_pending }) {
+  const c = await drawCampaign(session, campaign_id);
+  const row = await drawEnsureRow(c);
+  if (row.locked_at) return drawAdmin(c);
+  if (!(row.prizes || []).length) throw httpError(400, 'Enter the prizes first.');
+  const at = new Date().toISOString();
+  const reopen = () => supabase.from('campaigns').update({ draw_locked_at: null }).eq('id', c.id);
+  const { error: closeErr } = await supabase.from('campaigns').update({ draw_locked_at: at }).eq('id', c.id);   // sales close first, so nothing new arrives while the list is made
+  if (closeErr) throw httpError(500, closeErr.message);
+  try {
+    await drawCloseOnlinePayments(c.id);
+    const t = await drawTickets(c.id);
+    if (t.counts.online_pending) throw httpError(409, 'An online payment is still being made. Please try locking again in a few minutes.');
+    if (t.counts.cash_pending !== Number(cash_pending || 0)) throw httpError(409, `${t.counts.cash_pending} ticket(s) sold for cash have not been counted in and would be left out. Refresh this screen and check before locking.`);
+    if (t.eligible.length < row.prizes.length) throw httpError(400, 'There are fewer paid tickets than prizes.');
+    const entries = Draw.sortTickets(t.eligible.map(e => e.label));
+    const fingerprint = await Draw.fingerprint(entries);
+    const { error } = await supabase.from('raffle_draws').update({
+      locked_at: at, locked_by: session.uid, entries, fingerprint, entry_count: entries.length,
+      entry_payments: Object.fromEntries(t.eligible.map(e => [e.label, e.payment_id])),
+      log: [...(row.log || []), { at, what: 'locked', entry_count: entries.length, fingerprint, cash_left_out: t.counts.cash_pending }],
+    }).eq('campaign_id', c.id);
+    if (error) throw httpError(500, error.message);
+  } catch (e) { await reopen(); throw e; }
+  return drawAdmin(c);
+}
+// Only before the first prize (for example, cash handed in late). It is written in the public history.
+async function drawUnlock(session, { campaign_id, reason }) {
+  const c = await drawCampaign(session, campaign_id);
+  const why = String(reason || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  if (!why) throw httpError(400, 'Say why the list is being unlocked — everyone can see this.');
+  const row = await drawRow(c.id);
+  if (!row || !row.locked_at) return drawAdmin(c);
+  if ((await drawPicks(c.id)).length) throw httpError(400, 'A prize has been drawn, so the list can no longer be unlocked.');
+  const { error } = await supabase.from('raffle_draws').update({ locked_at: null, locked_by: null, entries: null, entry_payments: null, fingerprint: null, entry_count: null, log: [...(row.log || []), { at: new Date().toISOString(), what: 'unlocked', reason: why }] }).eq('campaign_id', c.id);
+  if (error) throw httpError(500, error.message);
+  await supabase.from('campaigns').update({ draw_locked_at: null }).eq('id', c.id);
+  return drawAdmin(c);
+}
+// k: the number of the prize the person believes is next, so a double tap or a stale screen can never draw two.
+async function drawNext(session, { campaign_id, k }) {
+  const c = await drawCampaign(session, campaign_id);
+  const row = await drawRow(c.id);
+  if (!row || !row.locked_at) throw httpError(400, 'Lock the list before drawing.');
+  const picks = await drawSettle(c.id, await drawPicks(c.id));
+  const next = picks.length + 1;
+  if (!picks.some(p => !p.ticket) && next <= row.prizes.length && Number(k) === next) {
+    const { error } = await supabase.from('raffle_draw_picks').insert({ campaign_id: c.id, k: next, amount: row.prizes[next - 1], round: Draw.roundAt(Date.now()) + DRAW_ROUNDS_AHEAD, requested_at: new Date().toISOString(), requested_by: session.uid });
+    if (error && error.code !== '23505') throw httpError(500, error.message);
+  }
+  return drawAdmin(c);
+}
+
+// ----- the public side: no names, no contact details, ever
+async function publicDrawRow({ campaign_id, slug }) {
+  const closed = () => httpError(404, 'The draw page is not open yet.');
+  let row;
+  if (slug) {
+    const { data: org } = await supabase.from('organizations').select('id').eq('slug', String(slug).trim().toLowerCase()).maybeSingle();
+    if (!org) throw closed();
+    const { data } = await supabase.from('raffle_draws').select(DRAW_COLUMNS).eq('org_id', org.id).eq('published', true).order('created_at', { ascending: false }).limit(1);
+    row = (data || [])[0];
+  } else {
+    if (!/^[0-9a-f-]{8,64}$/i.test(String(campaign_id || ''))) throw closed();
+    row = await drawRow(campaign_id);
+  }
+  if (!row || !row.published) throw closed();
+  return row;
+}
+const drawPageCache = new Map();   // everyone in the hall asks every few seconds: one answer is reused for a moment
+async function publicDraw(b) {
+  const page = await publicDrawPage(b);
+  const invited = !!b.practice && String(b.practice) === drawPracticeKey(page.campaign.id);
+  return { ...page, practice: invited && !page.locked_at, practice_closed: invited && !!page.locked_at };
+}
+async function publicDrawPage(b) {
+  const ttl = process.env.GATEWAY_CACHE_SECONDS === '0' ? 0 : 1500;
+  const key = String(b.slug || b.campaign_id || '');
+  const hit = drawPageCache.get(key);
+  if (ttl && hit && Date.now() - hit.at < ttl) return hit.value;
+  const row = await publicDrawRow(b);
+  const [c, org, picks, tiers] = await Promise.all([
+    supabase.from('campaigns').select('*').eq('id', row.campaign_id).maybeSingle().then(r => r.data),
+    supabase.from('organizations').select('name, lottery_reg_number, lottery_authority').eq('id', row.org_id).maybeSingle().then(r => r.data),
+    drawPicks(row.campaign_id).then(p => drawSettle(row.campaign_id, p)),
+    supabase.from('tiers').select('price').eq('campaign_id', row.campaign_id).then(r => r.data || []),
+  ]);
+  if (!c || c.binned) throw httpError(404, 'The draw page is not open yet.');
+  const open = picks.find(p => !p.ticket);
+  const value = {
+    campaign: { id: c.id, name: c.name, details_text: c.details_text || '', price: tiers.length === 1 ? Number(tiers[0].price) : null, closes_on: c.closes_on || null },
+    org: { name: org ? org.name : '', lottery: org && org.lottery_reg_number ? { number: org.lottery_reg_number, authority: org.lottery_authority || null } : null },
+    sales_open: campaignOpenState(c) === 'open',
+    locked_at: row.locked_at || null, fingerprint: row.fingerprint || null, entry_count: row.entry_count || null,
+    prizes: (row.prizes || []).map(Number),
+    picks: picks.filter(p => p.ticket).map(p => ({ k: p.k, amount: Number(p.amount), ticket: p.ticket, round: Number(p.round), randomness: p.randomness, requested_at: p.requested_at, drawn_at: p.drawn_at })),
+    pending: open ? { k: open.k, amount: Number(open.amount), round: Number(open.round), ready_in_ms: Math.max(0, Draw.roundTime(Number(open.round)) - Date.now()) } : null,
+    history: (row.log || []).map(l => ({ at: l.at, what: l.what, entry_count: l.entry_count, fingerprint: l.fingerprint, reason: l.reason })),
+  };
+  drawPageCache.set(key, { at: Date.now(), value });
+  return value;
+}
+// The ticket numbers in the draw (numbers only): the frozen list, or before locking, the tickets paid for so far.
+async function publicDrawList(b) {
+  const row = await publicDrawRow(b);
+  if (row.locked_at) {
+    const full = await drawRow(row.campaign_id, 'entries');
+    return { locked: true, tickets: full.entries };
+  }
+  return { locked: false, tickets: Draw.sortTickets((await drawTickets(row.campaign_id)).eligible.map(e => e.label)) };
+}
+// "Is my ticket in the draw?" Only the number's digits matter (ticket numbers are unique in a raffle), so "O15001", "015001" and "15001" all work.
+async function publicDrawCheck(b) {
+  const row = await publicDrawRow(b);
+  const digits = String(b.ticket || '').replace(/^\s*[oO]/, '').replace(/\D/g, '');
+  if (!digits || digits.length > 9) throw httpError(400, 'Type the number on your ticket.');
+  const { data: t } = await supabase.from('tickets').select('ticket_number, block_id, status, payment_id').eq('campaign_id', row.campaign_id).eq('ticket_number', Number(digits)).maybeSingle();
+  if (!t) return { found: false };
+  const { data: block } = await supabase.from('ticket_blocks').select('number_prefix').eq('id', t.block_id).maybeSingle();
+  const label = `${(block && block.number_prefix) || ''}${t.ticket_number}`;
+  const picks = await drawPicks(row.campaign_id);
+  const won = picks.find(p => p.ticket === label);
+  if (row.locked_at) {
+    const full = await drawRow(row.campaign_id, 'entries');
+    return { found: true, ticket: label, locked: true, status: (full.entries || []).includes(label) ? 'in' : 'out', won: won ? Number(won.amount) : null };
+  }
+  let status = 'not_sold';
+  if (t.status === 'cash_pending' || t.status === 'held') status = 'not_paid';
+  else if (t.status === 'paid') status = 'in';
+  return { found: true, ticket: label, locked: false, status, won: null };
+}
+Object.assign(actions, {
+  draw_get: (s, b) => drawGet(s, b),
+  draw_save: (s, b) => drawSave(s, b),
+  draw_lock: (s, b) => drawLock(s, b),
+  draw_unlock: (s, b) => drawUnlock(s, b),
+  draw_next: (s, b) => drawNext(s, b),
+  public_draw: (s, b) => publicDraw(b),
+  public_draw_list: (s, b) => publicDrawList(b),
+  public_draw_check: (s, b) => publicDrawCheck(b),
+});
+for (const a of ['public_draw', 'public_draw_list', 'public_draw_check']) READ_ONLY_PUBLIC.add(a);
+UNLIMITED_PUBLIC.add('public_draw');

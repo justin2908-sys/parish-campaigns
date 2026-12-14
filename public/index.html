@@ -1408,7 +1408,8 @@ async function renderCampaignsTab() {
           <td class="tiny-actions">
             ${isSuperLike() ? `<button class="small primary-ish" style="background:var(--pine);color:#F3F1E7;border-color:var(--pine)" onclick="${c.kind === 'registration' ? 'openRegForm' : 'openCampaignSettings'}('${c.id}')">⚙ Settings</button>
             ${c.is_draft ? `<button class="small" onclick="doOpenCampaign('${c.id}')">Open</button>` : `<button class="small" onclick="toggleCampaignActive('${c.id}', ${!c.active})">${c.active?'Deactivate':'Activate'}</button>`}
-            ${c.is_draft ? `<button class="small" style="border-color:var(--bad);color:var(--bad)" onclick="doDeleteDraft('${c.id}')">Delete</button>` : `<button class="small" onclick="downloadCampaignReport('${c.id}')">Report</button>`}` : ''}
+            ${c.is_draft ? `<button class="small" style="border-color:var(--bad);color:var(--bad)" onclick="doDeleteDraft('${c.id}')">Delete</button>` : `<button class="small" onclick="downloadCampaignReport('${c.id}')">Report</button>`}
+            ${c.kind === 'raffle' && !c.is_draft ? `<button class="small" onclick="openDraw('${c.id}')">🎟️ Prize draw</button>` : ''}` : ''}
           </td>
         </tr>`).join('')}
       </table>
@@ -4615,6 +4616,109 @@ function stmtStyle() {
   @media (max-width: 480px) { .stmt-tile b { font-size:1.05rem; } .stmt-tile { padding:8px; } }`;
   document.head.appendChild(st);
 }
+// ---------- the raffle prize draw (opened from a raffle's row under Campaigns) ----------
+let draw = null;   // { id, seq, d, names, busy }
+function drawStyle() {
+  if (document.getElementById('drawStyle')) return;
+  const st = document.createElement('style'); st.id = 'drawStyle';
+  st.textContent = '.drw { display:contents; } .drw .muted, .drw .small, .drw .hint, .drw .info, .drw .gw-status, .drw label, .drw p { font-size:15px; } .drw .small { min-height:44px; }';
+  document.head.appendChild(st);
+}
+async function openDraw(id) {
+  adminSeq++;
+  draw = { id, seq: adminSeq, d: null, names: false };
+  gwStyle(); drawStyle();
+  const el = adminEl(draw.seq); if (el) el.innerHTML = '<div class="card"><p class="muted" style="margin:0">Loading…</p></div>';
+  await drawAct('draw_get', {});
+}
+const drawHere = (mine) => draw === mine && adminEl(mine.seq);
+// Every draw action answers with the whole screen's facts; while a prize is waiting for its public number, look again shortly.
+async function drawAct(action, body, done) {
+  const mine = draw; if (!mine || mine.busy) return;
+  mine.busy = true; clearTimeout(mine.timer);
+  document.querySelectorAll('[data-drawbtn]').forEach(b => { b.disabled = true; });
+  try {
+    const before = mine.d ? mine.d.picks.filter(p => p.ticket).length : null;
+    const d = await call(action, { campaign_id: mine.id, ...body }, 60000);
+    mine.d = d; mine.error = '';
+    if (done) toast(done);
+    const won = d.picks.filter(p => p.ticket);
+    if (before !== null && won.length > before) toast(`✓ ${drawPrizeName(d, won[won.length - 1].k)}: ticket ${won[won.length - 1].ticket}`);
+  } catch (e) { mine.error = e.message; toast(e.message, 'error'); }
+  mine.busy = false;
+  if (!drawHere(mine)) return;
+  drawPaint();
+  if (mine.d && mine.d.picks.some(p => !p.ticket)) mine.timer = setTimeout(() => { if (drawHere(mine)) drawAct('draw_get', {}); }, 1500);
+}
+function drawPrizeName(d, k) { const place = d.prizes.length - k + 1; return place === 1 ? '1st prize' : place === 2 ? '2nd prize' : place === 3 ? '3rd prize' : 'Runner-up'; }
+const drawMoney = (a) => '£' + Number(a).toLocaleString('en-GB', { maximumFractionDigits: 2 });
+const drawUrl = () => location.origin + (draw.d.slug ? '/draw/' + draw.d.slug : '/draw.html?c=' + draw.id);
+function drawCopy(practice) {
+  const u = practice ? drawUrl() + (drawUrl().includes('?') ? '&' : '?') + 'practice=' + draw.d.practice_key : drawUrl();
+  navigator.clipboard.writeText(u).then(() => toast(practice ? '✓ Practice link copied. Send it only to your committee.' : '✓ Link copied'), () => prompt('Copy this link', u));
+}
+function drawSavePrizes() {
+  const list = document.getElementById('drawPrizes').value.split(/[,;\n]+/).map(s => s.replace(/[£\s]/g, '')).filter(Boolean);
+  drawAct('draw_save', { prizes: list.map(Number) }, '✓ Prizes saved');
+}
+function drawDoLock() {
+  const c = draw.d.counts;
+  const left = c.cash_pending ? `\n\n${c.cash_pending} ticket(s) sold for cash are NOT counted in and will be LEFT OUT of the draw.` : '';
+  if (!confirm(`Lock the list of ${c.eligible.toLocaleString('en-GB')} paid tickets and close ticket sales?${left}\n\nAfter the first prize is drawn this cannot be undone.`)) return;
+  drawAct('draw_lock', { cash_pending: c.cash_pending }, '✓ List locked. Ticket sales are closed.');
+}
+function drawDoUnlock() {
+  const reason = prompt('Why are you unlocking the list? Everyone will be able to see this on the draw page.');
+  if (reason && reason.trim()) drawAct('draw_unlock', { reason }, '✓ List unlocked. Ticket sales are open again.');
+}
+function drawPaint() {
+  const el = draw && adminEl(draw.seq); if (!el) return;
+  const d = draw.d;
+  if (!d) { el.innerHTML = `<div class="card"><div class="error">${esc(draw.error || 'Could not load the draw.')}</div><button class="small" style="min-height:44px" onclick="setAdminTab('campaigns')">← Campaigns</button></div>`; return; }
+  const won = d.picks.filter(p => p.ticket), waiting = d.picks.find(p => !p.ticket), total = d.prizes.length, next = d.picks.length + 1;
+  const big = 'width:100%;min-height:56px;font-size:18px';
+  const prizesText = [...d.prizes].sort((a, b) => b - a).join(', ');
+  let act = '';
+  if (!d.locked_at) {
+    const c = d.counts;
+    act = `<div class="card"><h3>Lock the list</h3>
+      <p><b>${c.eligible.toLocaleString('en-GB')}</b> paid tickets would be in the draw right now.</p>
+      ${c.cash_pending ? `<div class="hint"><b>${c.cash_pending}</b> ticket(s) sold for cash are not counted in yet. They would be <b>left out</b>. Count the cash in under Money &rarr; Cash first.</div>` : ''}
+      ${c.online_pending ? `<div class="hint">${c.online_pending} ticket(s) are in online payments not finished yet. Locking closes any that stay unpaid.</div>` : ''}
+      <p class="muted">Check that every paper ticket sold has been entered. Locking closes ticket sales.</p>
+      <button class="primary" data-drawbtn style="${big}" ${total ? '' : 'disabled'} onclick="drawDoLock()">Lock the list and close sales</button>
+      ${total ? '' : '<p class="muted">Enter the prizes first.</p>'}</div>`;
+  } else {
+    const code = d.fingerprint.slice(0, 12).toUpperCase().replace(/(.{4})(?=.)/g, '$1 ');
+    act = `<div class="card"><h3>The list is locked</h3>
+      <p><b>${d.entry_count.toLocaleString('en-GB')}</b> tickets. Ticket sales are closed. Code of the list:</p>
+      <p style="font-family:ui-monospace,Consolas,monospace;font-size:24px;font-weight:700;margin:0 0 6px">${code}</p>
+      <p class="muted">Ask your witnesses to write this down or photograph it before you draw.</p>
+      ${waiting ? `<button class="primary" data-drawbtn disabled style="${big}">Drawing ${drawMoney(waiting.amount)}… waiting for the public number</button>`
+        : next <= total ? `<button class="primary" data-drawbtn style="${big}" onclick="drawAct('draw_next', { k: ${next} })">Draw ${drawPrizeName(d, next)} — ${drawMoney(d.prizes[next - 1])} (${next} of ${total})</button>`
+        : '<p class="info">✓ Every prize has been drawn.</p>'}
+      ${d.picks.length ? '' : '<p style="margin:10px 0 0"><button class="small" data-drawbtn style="min-height:44px" onclick="drawDoUnlock()">Unlock the list</button></p>'}</div>`;
+  }
+  const rows = [...won].reverse().map(p => `<div style="border-top:1px solid var(--line);padding:10px 0">
+      <div style="font-size:16px"><b>${drawPrizeName(d, p.k)} ${drawMoney(p.amount)}</b> — ticket <b>${esc(p.ticket)}</b></div>
+      ${draw.names && p.winner ? `<div class="muted" style="font-size:15px;overflow-wrap:anywhere">${esc(p.winner.name || 'No name')} · ${esc(p.winner.contact || 'no mobile or email')} · ${esc(p.winner.sold_by || '')}</div>` : ''}</div>`).join('');
+  el.innerHTML = `<div class="drw">
+    <div class="card"><div class="fh-top gw-switchrow"><h3>Prize draw — ${esc(d.campaign.name)}</h3></div>
+      <button class="small" style="min-height:44px" onclick="setAdminTab('campaigns')">← Campaigns</button></div>
+    <div class="card"><div class="fh-top gw-switchrow"><h3>Public draw page</h3>${d.published ? '<span class="gw-status live">Showing</span>' : '<span class="gw-status">Hidden</span>'}<label class="gw-switch" style="margin-left:auto"><input type="checkbox" ${d.published ? 'checked' : ''} data-drawbtn aria-label="Show the draw page to the public" onchange="drawAct('draw_save', { published: this.checked }, this.checked ? '✓ The draw page is now public' : '✓ The draw page is hidden')"><span></span></label></div>
+      <p class="muted">Where people check their ticket, watch the draw and check the result. It shows ticket numbers only, never names.</p>
+      <div class="fh-tools"><button class="small" onclick="drawCopy()">Copy link</button><button class="small" ${d.published ? '' : 'disabled'} onclick="window.open(drawUrl(), '_blank')">View the page</button></div>
+      ${d.practice_key && d.published ? '<p class="muted" style="margin:12px 0 8px">To rehearse with your committee, send them the private practice link. Only that link has the practice button, and it stops working when you lock the list.</p><button class="small" onclick="drawCopy(true)">Copy committee practice link</button>' : ''}</div>
+    <div class="card"><h3>Prizes</h3>
+      ${d.locked_at ? `<p>${d.prizes.length} prizes: ${[...d.prizes].sort((a, b) => b - a).map(drawMoney).join(', ')}</p>`
+        : `<label for="drawPrizes">Amounts in £, separated by commas</label><input id="drawPrizes" inputmode="text" value="${esc(prizesText)}" placeholder="1200, 500, 300, 100" style="width:100%">
+           <button class="small" data-drawbtn style="min-height:44px;margin-top:8px" onclick="drawSavePrizes()">Save prizes</button>
+           <p class="muted">The smallest is drawn first and the biggest last.</p>`}</div>
+    ${act}
+    ${won.length ? `<div class="card"><h3>Winners</h3>
+      <label style="display:flex;align-items:center;gap:10px;min-height:44px;margin:0"><input type="checkbox" style="width:22px;height:22px" ${draw.names ? 'checked' : ''} onchange="draw.names = this.checked; drawPaint()"> <span>Show names and numbers (not on a projector)</span></label>${rows}</div>` : ''}</div>`;
+}
+
 async function renderStatementTab() {
   const seq = adminSeq;
   if (!stmt) stmt = { preset: 'this_month', from: '', to: '', campaign: '', show: 'all', q: '', d: null };

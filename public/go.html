@@ -190,7 +190,7 @@ main { padding-bottom:32px; }
       loading: 'Loading…', copied: 'Copied ', copiedLink: 'Link copied', seeAll: 'See all', showFewer: 'Show fewer',
       full: 'Full', waiting: 'Join waiting list', isNew: 'New',
       // the shortcut buttons show pictures only; these words are for screen readers and for the tooltip
-      donate: 'Make a Donation', donateSub: 'Give any amount, by card', waFollow: 'Follow us on WhatsApp', newTab: '(opens in a new tab)', emailAria: 'Copy the parish email address', shopAria: 'Order from the parish repository', listAria: 'Parish listings: things for sale, given away, and services', candleAria: 'Light a candle',
+      donate: 'Make a Donation', donateSub: 'Give any amount, by card', draw: 'Raffle draw', drawSub: 'Check your ticket and see the winners', waFollow: 'Follow us on WhatsApp', newTab: '(opens in a new tab)', emailAria: 'Copy the parish email address', shopAria: 'Order from the parish repository', listAria: 'Parish listings: things for sale, given away, and services', candleAria: 'Light a candle',
       today: 'Today', readings: 'Today’s Mass readings', about: 'About today’s saint or feast', readingsTitle: 'Mass readings for today',
       bellAria: 'Notifications: today’s readings and today in the Church', dayReadings: 'Readings for the day', dayReadingsSub: 'The Mass readings', dayChurch: 'Today in the Church', dayClose: 'Close',
       todaySource: 'Readings: Universalis (England & Wales). Day: General Roman Calendar.',
@@ -313,6 +313,7 @@ main { padding-bottom:32px; }
     var give = data.donate && /^\/donate\/[a-z0-9-]+$/.test(String(data.donate.path || ''))
       ? '<a class="door" href="' + esc(data.donate.path) + '"><span class="ico"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + ICONS.heart + '</svg></span><span><h2>' + esc(W.donate) + '</h2><p>' + esc(W.donateSub) + '</p></span><svg class="chev" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></a>' : '';
     if (give) doorList.splice(Math.max(0, Math.min(doorList.length, (Number(data.donate.position) || 1) - 1)), 0, give);   // first by default; the office can move it down among the other buttons
+    if (data.draw && /^\/draw\/[a-z0-9-]+$/.test(String(data.draw.path || ''))) doorList.unshift('<a class="door" href="' + esc(data.draw.path) + '"><span class="ico"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + ICONS.tag + '</svg></span><span><h2>' + esc(W.draw) + '</h2><p>' + esc(W.drawSub) + '</p></span><svg class="chev" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></a>');   // while the office shows the draw page, it is first
     var doors = doorList.join('');
     if (doors) html += '<nav class="doors" aria-label="Services">' + doors + '</nav>';
     var s1 = section('involved', today), s2 = section('registration', today);
