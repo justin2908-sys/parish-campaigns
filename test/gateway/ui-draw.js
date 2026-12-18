@@ -152,6 +152,11 @@ const measure = (root) => ev(`(() => {
   m = await measure('#main');
   check('public page at 390px: no sideways scroll, big enough text and buttons', !m.hscroll && !m.small.length && !m.targets.length, JSON.stringify(m));
   await shot('public-practice-390');
+  // jump the practice to just before the consolation prizes: ONE press then shows all three together
+  await ev(`practice.picks = practice.list.slice(0, 8).map((t, i) => ({ k: i + 1, amount: practice.prizes[i], ticket: t, round: 1, randomness: 'x' })); paintBoard(); $('pNext').disabled = false; 'ok'`);
+  await click('#pNext');
+  check('practice: one press draws the three consolation prizes together', await waitFor(`practice.picks.length === 11 && getComputedStyle(document.getElementById('group')).display !== 'none' && document.querySelectorAll('#group .chip').length === 3 && [...document.querySelectorAll('#group .chip b')].every(b => /^O?\\d{5}$/.test(b.textContent)) && /Practice winners/.test(document.getElementById('note').textContent) && document.getElementById('pNext').disabled`, 40000), await ev(`document.getElementById('note').textContent`));
+  check('and the practice winners are three different tickets, none of the first eight', await ev(`new Set(practice.picks.map(p => p.ticket)).size === 11`));
   await click('#pEnd');
   check('ending practice clears it away: the banner and practice buttons are off the screen, no winners listed', await ev(`!onScreen('flag') && !onScreen('practiceBtns') && !document.querySelector('#board .tk:not(.none)')`));
 
@@ -160,14 +165,16 @@ const measure = (root) => ev(`(() => {
   await click('button', 'Prize draw');
   await waitFor(`/Lock the list and close sales/.test(document.getElementById('adminContent').innerText)`);
   await click('button', 'Lock the list and close sales');
-  check('locking shows the code of the list and the first prize button', await waitFor(`/The list is locked/.test(document.getElementById('adminContent').innerText) && /Draw Runner-up — £100 \\(1 of 11\\)/.test(document.getElementById('adminContent').innerText)`), await ev(`document.getElementById('adminContent').innerText.slice(0, 600)`));
+  check('locking shows the code of the list and the first prize button', await waitFor(`/The list is locked/.test(document.getElementById('adminContent').innerText) && /Draw Runner-up — £100 \\(1 of 8\\)/.test(document.getElementById('adminContent').innerText)`), await ev(`document.getElementById('adminContent').innerText.slice(0, 600)`));
   await shot('admin-locked');
-  for (let k = 1; k <= 11; k++) {
-    if (k === 9) check('after the cash prizes the button names the consolation prize', await ev(`/Draw Consolation prize · Hamper \\(9 of 11\\)/.test(document.getElementById('adminContent').innerText)`), await ev(`document.getElementById('adminContent').innerText.slice(0, 600)`));
-    await click('button.primary', `(${k} of 11)`);
-    const got = await waitFor(`document.querySelectorAll('#adminContent b').length && (${k} === 11 ? /Every prize has been drawn/.test(document.getElementById('adminContent').innerText) : /\\(${k + 1} of 11\\)/.test(document.getElementById('adminContent').innerText))`);
+  for (let k = 1; k <= 8; k++) {
+    await click('button.primary', `(${k} of 8)`);
+    const got = await waitFor(`document.querySelectorAll('#adminContent b').length && (${k} === 8 ? /Draw all 3 consolation prizes together/.test(document.getElementById('adminContent').innerText) : /\\(${k + 1} of 8\\)/.test(document.getElementById('adminContent').innerText))`);
     if (!got) { check('prize ' + k + ' is drawn', false, await ev(`document.getElementById('adminContent').innerText.slice(0, 600)`)); break; }
   }
+  check('after the cash prizes there is ONE button for all the consolation prizes', await ev(`[...document.querySelectorAll('button.primary')].filter(b => !b.disabled).length === 1`));
+  await click('button.primary', 'consolation prizes together');
+  check('one press draws all three, and the toast says so', await waitFor(`/Every prize has been drawn/.test(document.getElementById('adminContent').innerText)`, 40000), await ev(`document.getElementById('adminContent').innerText.slice(0, 600)`));
   check('all eleven prizes drawn, with names hidden until asked', await ev(`/Every prize has been drawn/.test(document.getElementById('adminContent').innerText) && !/Margaret Buyer/.test(document.getElementById('adminContent').innerText)`));
   await ev(`[...document.querySelectorAll('#adminContent input[type=checkbox]')].pop().click(); 'ok'`);
   check('ticking "Show names" shows who won', await waitFor(`/Margaret Buyer/.test(document.getElementById('adminContent').innerText)`));
@@ -177,6 +184,10 @@ const measure = (root) => ev(`(() => {
   check('once the list is locked the practice link says it is closed', await waitFor(`onScreen('practiceCard') && !onScreen('pStart') && /Practice is closed/.test(document.getElementById('practiceText').textContent)`));
   await open(base + '/draw/svp-osterley', `!document.getElementById('main').hidden`);
   check('after the real draw nothing says PRACTICE', await ev(`!onScreen('flag') && !onScreen('practiceBtns')`));
+  check('the three Hampers show together on the stage, side by side', await waitFor(`getComputedStyle(document.getElementById('group')).display !== 'none' && document.querySelectorAll('#group .chip').length === 3 && [...document.querySelectorAll('#group .chip b')].every(b => /^O?\\d{5}$/.test(b.textContent)) && /Consolation prizes · 3 × Hamper/.test(document.getElementById('what').textContent)`, 20000), await ev(`document.getElementById('group').innerHTML.slice(0, 400)`));
+  m = await measure('#main');
+  check('with the Hampers on the stage, 390px phone: no sideways scroll, big enough text', !m.hscroll && !m.small.length && !m.targets.length, JSON.stringify(m));
+  await shot('public-group-390');
   check('the public page lists eleven winning tickets (the Hampers too) and no names', await ev(`document.querySelectorAll('#board .tk:not(.none)').length === 11 && /Hamper/.test(document.getElementById('board').textContent) && !/Margaret/.test(document.body.innerText) && /complete/.test(document.getElementById('status').textContent)`));
   await click('#verifyBtn');
   check('"Check the result" works everything out again and matches', await waitFor(`/Everything matches/.test(document.getElementById('checks').textContent)`), await ev(`document.getElementById('checks').innerText.slice(0, 500)`));

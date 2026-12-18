@@ -172,7 +172,16 @@ test('the draw', async (t) => {
     await ok('draw_lock', { campaign_id: c.id });
     assert.equal((await draw('draw_save', { campaign_id: c.id, extras: ['Hamper'] })).status, 400, 'no change once locked');
     let d;
-    for (let k = 1; k <= 14; k++) { await ok('draw_next', { campaign_id: c.id, k }); wait(); d = await ok('draw_get', { campaign_id: c.id }); }
+    for (let k = 1; k <= 8; k++) { await ok('draw_next', { campaign_id: c.id, k }); wait(); d = await ok('draw_get', { campaign_id: c.id }); }
+    assert.equal(d.picks.length, 8);
+    // ONE press draws all six consolation prizes, from one public number
+    const press = await ok('draw_next', { campaign_id: c.id, k: 9 });
+    assert.equal(press.picks.length, 14, 'all the consolation prizes are named by that one press');
+    assert.equal(new Set(press.picks.slice(8).map(p => p.round)).size, 1, 'one public number for all of them');
+    assert.ok(press.picks.slice(8).every(p => p.ticket === null), 'none is known before that number exists');
+    assert.equal((await ok('draw_next', { campaign_id: c.id, k: 9 })).picks.length, 14, 'a double press changes nothing');
+    assert.equal((await ok('draw_next', { campaign_id: c.id, k: 10 })).picks.length, 14, 'nor can they be pressed one by one');
+    wait(); d = await ok('draw_get', { campaign_id: c.id });
     assert.deepEqual(d.picks.map(p => p.amount), [100, 100, 100, 100, 100, 300, 500, 1200, 0, 0, 0, 0, 0, 0]);
     assert.deepEqual(d.picks.map(p => p.label), [null, null, null, null, null, null, null, null, 'Hamper', 'Hamper', 'Bottle of wine', 'Chocolates', 'Chocolates', 'Chocolates']);
     assert.equal(new Set(d.picks.map(p => p.ticket)).size, 14, 'a ticket that won a cash prize cannot also win a consolation prize');

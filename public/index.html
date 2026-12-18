@@ -4643,7 +4643,7 @@ async function drawAct(action, body, done) {
     mine.d = d; mine.error = '';
     if (done) toast(done);
     const won = d.picks.filter(p => p.ticket);
-    if (before !== null && won.length > before) toast(`✓ ${drawPrizeName(d, won[won.length - 1].k)}: ticket ${won[won.length - 1].ticket}`);
+    if (before !== null && won.length > before) toast(won.length - before > 1 ? `✓ ${won.length - before} consolation prizes drawn` : `✓ ${drawPrizeName(d, won[won.length - 1].k)}: ticket ${won[won.length - 1].ticket}`);
   } catch (e) { mine.error = e.message; toast(e.message, 'error'); }
   mine.busy = false;
   if (!drawHere(mine)) return;
@@ -4699,8 +4699,8 @@ function drawPaint() {
       <p><b>${d.entry_count.toLocaleString('en-GB')}</b> tickets. Ticket sales are closed. Code of the list:</p>
       <p style="font-family:ui-monospace,Consolas,monospace;font-size:24px;font-weight:700;margin:0 0 6px">${code}</p>
       <p class="muted">Ask your witnesses to write this down or photograph it before you draw.</p>
-      ${waiting ? `<button class="primary" data-drawbtn disabled style="${big}">Drawing ${esc(drawPrizeLine(d, waiting.k))}… waiting for the public number</button>`
-        : next <= total ? `<button class="primary" data-drawbtn style="${big}" onclick="drawAct('draw_next', { k: ${next} })">Draw ${esc(next > d.prizes.length ? drawPrizeLine(d, next) : drawPrizeName(d, next) + ' — ' + drawMoney(d.prizes[next - 1]))} (${next} of ${total})</button>`
+      ${waiting ? `<button class="primary" data-drawbtn disabled style="${big}">Drawing ${waiting.k > d.prizes.length ? 'the consolation prizes' : esc(drawPrizeLine(d, waiting.k))}… waiting for the public number</button>`
+        : next <= total ? `<button class="primary" data-drawbtn style="${big}" onclick="drawAct('draw_next', { k: ${next} })">${next > d.prizes.length ? `Draw all ${total - d.prizes.length} consolation prizes together` : `Draw ${esc(drawPrizeName(d, next) + ' — ' + drawMoney(d.prizes[next - 1]))} (${next} of ${d.prizes.length})`}</button>`
         : '<p class="info">✓ Every prize has been drawn.</p>'}
       ${d.picks.length ? '' : '<p style="margin:10px 0 0"><button class="small" data-drawbtn style="min-height:44px" onclick="drawDoUnlock()">Unlock the list</button></p>'}</div>`;
   }

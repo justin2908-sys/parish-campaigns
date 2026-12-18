@@ -6065,16 +6065,21 @@ function drawExtras(list) {
 }
 
 // Finishes a press whose public number has now been published. It gives the same answer whoever runs it, however often.
+// The consolation prizes share one press and one public number, so several picks can be waiting for the same round: they are worked out together, in order.
 async function drawSettle(campaign_id, picks) {
-  const open = picks.find(p => !p.ticket);
-  if (!open || Date.now() < Draw.roundTime(Number(open.round))) return picks;
-  const randomness = await Draw.fetchRound(Number(open.round), fetch);
+  const first = picks.find(p => !p.ticket);
+  if (!first || Date.now() < Draw.roundTime(Number(first.round))) return picks;
+  const randomness = await Draw.fetchRound(Number(first.round), fetch);
   if (!randomness) return picks;
   const row = await drawRow(campaign_id, 'entries, entry_payments, fingerprint');
   const taken = new Set(picks.filter(p => p.ticket).map(p => p.ticket));
-  const ticket = await Draw.winner(row.entries, row.fingerprint, randomness, open.k, taken);
-  const { error } = await supabase.from('raffle_draw_picks').update({ ticket, randomness, payment_id: (row.entry_payments || {})[ticket] || null, drawn_at: new Date().toISOString() }).eq('id', open.id).is('ticket', null);
-  if (error) throw httpError(500, error.message);
+  const waiting = picks.filter(p => !p.ticket && Number(p.round) === Number(first.round)).sort((a, b) => a.k - b.k);
+  for (const open of waiting) {
+    const ticket = await Draw.winner(row.entries, row.fingerprint, randomness, open.k, taken);
+    taken.add(ticket);
+    const { error } = await supabase.from('raffle_draw_picks').update({ ticket, randomness, payment_id: (row.entry_payments || {})[ticket] || null, drawn_at: new Date().toISOString() }).eq('id', open.id).is('ticket', null);
+    if (error) throw httpError(500, error.message);
+  }
   return drawPicks(campaign_id);
 }
 
@@ -6174,7 +6179,12 @@ async function drawNext(session, { campaign_id, k }) {
   const picks = await drawSettle(c.id, await drawPicks(c.id));
   const next = picks.length + 1;
   if (!picks.some(p => !p.ticket) && next <= drawTotal(row) && Number(k) === next) {
-    const { error } = await supabase.from('raffle_draw_picks').insert({ campaign_id: c.id, k: next, amount: next <= row.prizes.length ? row.prizes[next - 1] : 0, round: Draw.roundAt(Date.now()) + DRAW_ROUNDS_AHEAD, requested_at: new Date().toISOString(), requested_by: session.uid });
+    const round = Draw.roundAt(Date.now()) + DRAW_ROUNDS_AHEAD, requested_at = new Date().toISOString();
+    // One press for each cash prize; one press for ALL the consolation prizes together (one public number, one insert, so it is all or nothing).
+    const last = next === row.prizes.length + 1 ? drawTotal(row) : next;
+    const rows = [];
+    for (let n = next; n <= last; n++) rows.push({ campaign_id: c.id, k: n, amount: n <= row.prizes.length ? row.prizes[n - 1] : 0, round, requested_at, requested_by: session.uid });
+    const { error } = await supabase.from('raffle_draw_picks').insert(rows);
     if (error && error.code !== '23505') throw httpError(500, error.message);
   }
   return drawAdmin(c);
@@ -6223,7 +6233,7 @@ async function publicDrawPage(b) {
     locked_at: row.locked_at || null, fingerprint: row.fingerprint || null, entry_count: row.entry_count || null,
     prizes: (row.prizes || []).map(Number), extras: row.extras || [],
     picks: picks.filter(p => p.ticket).map(p => ({ k: p.k, amount: Number(p.amount), label: drawExtraLabel(row, p.k), ticket: p.ticket, round: Number(p.round), randomness: p.randomness, requested_at: p.requested_at, drawn_at: p.drawn_at })),
-    pending: open ? { k: open.k, amount: Number(open.amount), label: drawExtraLabel(row, open.k), round: Number(open.round), ready_in_ms: Math.max(0, Draw.roundTime(Number(open.round)) - Date.now()) } : null,
+    pending: open ? { k: open.k, count: picks.filter(p => !p.ticket).length, amount: Number(open.amount), label: drawExtraLabel(row, open.k), round: Number(open.round), ready_in_ms: Math.max(0, Draw.roundTime(Number(open.round)) - Date.now()) } : null,
     history: (row.log || []).map(l => ({ at: l.at, what: l.what, entry_count: l.entry_count, fingerprint: l.fingerprint, reason: l.reason })),
   };
   drawPageCache.set(key, { at: Date.now(), value });
