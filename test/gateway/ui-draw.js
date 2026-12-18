@@ -116,9 +116,10 @@ const measure = (root) => ev(`(() => {
   check('a raffle has a "Prize draw" button under Campaigns', await waitFor(`[...document.querySelectorAll('button')].some(b => b.textContent.includes('Prize draw'))`));
   await click('button', 'Prize draw');
   check('the draw screen shows 60 paid tickets and warns that 3 cash tickets would be left out', await waitFor(`/60 paid tickets/.test(document.getElementById('adminContent').innerText) && /3 ticket\\(s\\) sold for cash/.test(document.getElementById('adminContent').innerText)`), await ev(`document.getElementById('adminContent').innerText.slice(0, 500)`));
-  await ev(`document.getElementById('drawPrizes').value = '£1200, 500, 300, 100, 100, 100, 100, 100'; 'ok'`);
+  await ev(`document.getElementById('drawPrizes').value = '£1200, 500, 300, 100, 100, 100, 100, 100'; document.getElementById('drawExtras').value = '3 x Hamper'; 'ok'`);
   await click('button', 'Save prizes');
   check('saving the prizes says so', await waitFor(`/Prizes saved/.test((document.getElementById('toast') || {}).textContent)`));
+  check('the consolation prizes are kept and shown back as "3 x Hamper"', await ev(`document.getElementById('drawExtras').value === '3 x Hamper'`));
   await ev(`document.querySelector('.gw-switch input').click(); 'ok'`);
   check('the public page can be switched on', await waitFor(`/now public/.test(document.getElementById('toast').textContent)`));
   let m = await measure('#adminContent');
@@ -126,7 +127,7 @@ const measure = (root) => ev(`(() => {
   await shot('admin-before-lock');
 
   const openLog = await open(base + '/draw/svp-osterley', `!document.getElementById('main').hidden`);
-  check('the public page opens at /draw/<parish>', openLog && await ev(`/Tickets are still on sale/.test(document.getElementById('status').textContent) && document.querySelectorAll('#board li').length === 8`));
+  check('the public page opens at /draw/<parish>', openLog && await ev(`/Tickets are still on sale/.test(document.getElementById('status').textContent) && document.querySelectorAll('#board li').length === 12 && /Consolation prizes/.test(document.getElementById('board').textContent) && document.querySelectorAll('#board li .nm').length === 11`));
   await ev(`document.getElementById('tkt').value = '10001'; document.getElementById('checkBtn').click(); 'ok'`);
   check('checking a paid ticket says it will be in the draw', await waitFor(`/will be in the draw/.test(document.getElementById('answer').textContent)`));
   check('the ordinary public page has no practice button', await ev(`!onScreen('practiceCard') && !onScreen('pStart')`));
@@ -141,7 +142,7 @@ const measure = (root) => ev(`(() => {
   check('and fits a 320px phone', l && l.h >= 44 && !l.hscroll, JSON.stringify(l));
   await view(390, 844);
   await open(base + l.href, "!document.getElementById('main').hidden");
-  check('the link opens the draw page', await ev(`document.querySelectorAll('#board li').length === 8`));
+  check('the link opens the draw page', await ev(`document.querySelectorAll('#board li').length === 12`));
   await open(base + '/draw/svp-osterley?practice=' + key, `!document.getElementById('main').hidden`);
   check('the private practice link does', await waitFor(`onScreen('pStart')`));
   await click('#pStart');
@@ -159,14 +160,15 @@ const measure = (root) => ev(`(() => {
   await click('button', 'Prize draw');
   await waitFor(`/Lock the list and close sales/.test(document.getElementById('adminContent').innerText)`);
   await click('button', 'Lock the list and close sales');
-  check('locking shows the code of the list and the first prize button', await waitFor(`/The list is locked/.test(document.getElementById('adminContent').innerText) && /Draw Runner-up — £100 \\(1 of 8\\)/.test(document.getElementById('adminContent').innerText)`), await ev(`document.getElementById('adminContent').innerText.slice(0, 600)`));
+  check('locking shows the code of the list and the first prize button', await waitFor(`/The list is locked/.test(document.getElementById('adminContent').innerText) && /Draw Runner-up — £100 \\(1 of 11\\)/.test(document.getElementById('adminContent').innerText)`), await ev(`document.getElementById('adminContent').innerText.slice(0, 600)`));
   await shot('admin-locked');
-  for (let k = 1; k <= 8; k++) {
-    await click('button.primary', `(${k} of 8)`);
-    const got = await waitFor(`document.querySelectorAll('#adminContent b').length && (${k} === 8 ? /Every prize has been drawn/.test(document.getElementById('adminContent').innerText) : /\\(${k + 1} of 8\\)/.test(document.getElementById('adminContent').innerText))`);
+  for (let k = 1; k <= 11; k++) {
+    if (k === 9) check('after the cash prizes the button names the consolation prize', await ev(`/Draw Consolation prize · Hamper \\(9 of 11\\)/.test(document.getElementById('adminContent').innerText)`), await ev(`document.getElementById('adminContent').innerText.slice(0, 600)`));
+    await click('button.primary', `(${k} of 11)`);
+    const got = await waitFor(`document.querySelectorAll('#adminContent b').length && (${k} === 11 ? /Every prize has been drawn/.test(document.getElementById('adminContent').innerText) : /\\(${k + 1} of 11\\)/.test(document.getElementById('adminContent').innerText))`);
     if (!got) { check('prize ' + k + ' is drawn', false, await ev(`document.getElementById('adminContent').innerText.slice(0, 600)`)); break; }
   }
-  check('all eight prizes drawn, with names hidden until asked', await ev(`/Every prize has been drawn/.test(document.getElementById('adminContent').innerText) && !/Margaret Buyer/.test(document.getElementById('adminContent').innerText)`));
+  check('all eleven prizes drawn, with names hidden until asked', await ev(`/Every prize has been drawn/.test(document.getElementById('adminContent').innerText) && !/Margaret Buyer/.test(document.getElementById('adminContent').innerText)`));
   await ev(`[...document.querySelectorAll('#adminContent input[type=checkbox]')].pop().click(); 'ok'`);
   check('ticking "Show names" shows who won', await waitFor(`/Margaret Buyer/.test(document.getElementById('adminContent').innerText)`));
   await shot('admin-done');
@@ -175,7 +177,7 @@ const measure = (root) => ev(`(() => {
   check('once the list is locked the practice link says it is closed', await waitFor(`onScreen('practiceCard') && !onScreen('pStart') && /Practice is closed/.test(document.getElementById('practiceText').textContent)`));
   await open(base + '/draw/svp-osterley', `!document.getElementById('main').hidden`);
   check('after the real draw nothing says PRACTICE', await ev(`!onScreen('flag') && !onScreen('practiceBtns')`));
-  check('the public page lists eight winning tickets and no names', await ev(`document.querySelectorAll('#board .tk:not(.none)').length === 8 && !/Margaret/.test(document.body.innerText) && /complete/.test(document.getElementById('status').textContent)`));
+  check('the public page lists eleven winning tickets (the Hampers too) and no names', await ev(`document.querySelectorAll('#board .tk:not(.none)').length === 11 && /Hamper/.test(document.getElementById('board').textContent) && !/Margaret/.test(document.body.innerText) && /complete/.test(document.getElementById('status').textContent)`));
   await click('#verifyBtn');
   check('"Check the result" works everything out again and matches', await waitFor(`/Everything matches/.test(document.getElementById('checks').textContent)`), await ev(`document.getElementById('checks').innerText.slice(0, 500)`));
   await open(buy, "document.querySelector('.fatal h1')");

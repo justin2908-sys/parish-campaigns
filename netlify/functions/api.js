@@ -5980,7 +5980,11 @@ async function drawCampaign(session, campaign_id) {
   if (c.kind !== 'raffle') throw httpError(400, 'Only a raffle has a prize draw.');
   return c;
 }
-const DRAW_COLUMNS = 'campaign_id, org_id, published, prizes, locked_at, fingerprint, entry_count, log';
+const DRAW_COLUMNS = 'campaign_id, org_id, published, prizes, extras, locked_at, fingerprint, entry_count, log';
+// Prizes are drawn in one run: the cash prizes smallest first, then the consolation prizes (goods, each with a name).
+const drawTotal = (row) => (row.prizes || []).length + (row.extras || []).length;
+// The name of a consolation prize pick, or null for a cash prize.
+const drawExtraLabel = (row, k) => { const i = Number(k) - (row.prizes || []).length - 1; return i >= 0 ? (row.extras || [])[i] || 'Consolation prize' : null; };
 async function drawRow(campaign_id, columns) {
   const { data, error } = await supabase.from('raffle_draws').select(columns || DRAW_COLUMNS).eq('campaign_id', campaign_id).maybeSingle();
   if (error) throw httpError(500, error.message);
@@ -6044,6 +6048,21 @@ function drawPrizes(list) {
   if (amounts.some(a => !(a > 0) || a > 25000)) throw httpError(400, 'Each prize must be an amount in pounds, up to £25,000.');
   return amounts.map(a => Math.round(a * 100) / 100).sort((a, b) => a - b);   // drawn smallest first, so it builds to the top prize
 }
+// Consolation prizes: names such as "Hamper". "8 x Hamper" means eight of them. Drawn after the cash prizes, in the order given.
+function drawExtras(list) {
+  if (!Array.isArray(list)) throw httpError(400, 'Enter the consolation prizes.');
+  const out = [];
+  for (const raw of list) {
+    const text = String(raw == null ? '' : raw).replace(/\s+/g, ' ').trim();
+    if (!text) continue;
+    const m = /^(\d{1,2})\s*[x×]\s*(.+)$/i.exec(text);
+    const count = m ? Number(m[1]) : 1, name = (m ? m[2] : text).trim().slice(0, 60);
+    if (!count) throw httpError(400, 'A consolation prize needs a number of at least 1.');
+    for (let i = 0; i < count; i++) out.push(name);
+  }
+  if (out.length > DRAW_MAX_PRIZES) throw httpError(400, `Enter no more than ${DRAW_MAX_PRIZES} consolation prizes.`);
+  return out;
+}
 
 // Finishes a press whose public number has now been published. It gives the same answer whoever runs it, however often.
 async function drawSettle(campaign_id, picks) {
@@ -6064,7 +6083,7 @@ async function drawSettle(campaign_id, picks) {
 const drawPracticeKey = (campaign_id) => crypto.createHmac('sha256', SESSION_SECRET).update(`draw-practice:${campaign_id}`).digest('base64url').slice(0, 20);
 // The office's view: counts before locking, and who the winners are afterwards.
 async function drawAdmin(c) {
-  const row = (await drawRow(c.id)) || { published: false, prizes: [], log: [] };
+  const row = (await drawRow(c.id)) || { published: false, prizes: [], extras: [], log: [] };
   const [picks, org] = await Promise.all([
     drawPicks(c.id).then(p => drawSettle(c.id, p)),
     supabase.from('organizations').select('slug').eq('id', c.org_id).maybeSingle().then(r => r.data),
@@ -6079,22 +6098,26 @@ async function drawAdmin(c) {
   return {
     campaign: { id: c.id, name: c.name }, slug: org ? org.slug : null,
     practice_key: row.locked_at ? null : drawPracticeKey(c.id),
-    published: !!row.published, prizes: (row.prizes || []).map(Number), locked_at: row.locked_at || null, fingerprint: row.fingerprint || null, entry_count: row.entry_count || null, counts,
+    published: !!row.published, prizes: (row.prizes || []).map(Number), extras: row.extras || [], locked_at: row.locked_at || null, fingerprint: row.fingerprint || null, entry_count: row.entry_count || null, counts,
     picks: picks.map(p => {
       const pay = payOf.get(p.payment_id);
-      return { k: p.k, amount: Number(p.amount), ticket: p.ticket || null, round: Number(p.round), drawn_at: p.drawn_at || null,
+      return { k: p.k, amount: Number(p.amount), label: drawExtraLabel(row, p.k), ticket: p.ticket || null, round: Number(p.round), drawn_at: p.drawn_at || null,
         winner: pay ? { name: pay.payer_name || '', contact: pay.contact_value || '', sold_by: pay.seller_id ? sellerName.get(pay.seller_id) || '' : 'Bought online' } : null };
     }),
   };
 }
 async function drawGet(session, { campaign_id }) { return drawAdmin(await drawCampaign(session, campaign_id)); }
-async function drawSave(session, { campaign_id, prizes, published }) {
+async function drawSave(session, { campaign_id, prizes, extras, published }) {
   const c = await drawCampaign(session, campaign_id);
   const row = await drawEnsureRow(c);
   const patch = {};
   if (prizes !== undefined) {
     if (row.locked_at) throw httpError(400, 'The list is locked, so the prizes cannot be changed.');
     patch.prizes = drawPrizes(prizes);
+  }
+  if (extras !== undefined) {
+    if (row.locked_at) throw httpError(400, 'The list is locked, so the prizes cannot be changed.');
+    patch.extras = drawExtras(extras);
   }
   if (published !== undefined) patch.published = !!published;
   if (Object.keys(patch).length) {
@@ -6118,7 +6141,7 @@ async function drawLock(session, { campaign_id, cash_pending }) {
     const t = await drawTickets(c.id);
     if (t.counts.online_pending) throw httpError(409, 'An online payment is still being made. Please try locking again in a few minutes.');
     if (t.counts.cash_pending !== Number(cash_pending || 0)) throw httpError(409, `${t.counts.cash_pending} ticket(s) sold for cash have not been counted in and would be left out. Refresh this screen and check before locking.`);
-    if (t.eligible.length < row.prizes.length) throw httpError(400, 'There are fewer paid tickets than prizes.');
+    if (t.eligible.length < drawTotal(row)) throw httpError(400, 'There are fewer paid tickets than prizes.');
     const entries = Draw.sortTickets(t.eligible.map(e => e.label));
     const fingerprint = await Draw.fingerprint(entries);
     const { error } = await supabase.from('raffle_draws').update({
@@ -6150,8 +6173,8 @@ async function drawNext(session, { campaign_id, k }) {
   if (!row || !row.locked_at) throw httpError(400, 'Lock the list before drawing.');
   const picks = await drawSettle(c.id, await drawPicks(c.id));
   const next = picks.length + 1;
-  if (!picks.some(p => !p.ticket) && next <= row.prizes.length && Number(k) === next) {
-    const { error } = await supabase.from('raffle_draw_picks').insert({ campaign_id: c.id, k: next, amount: row.prizes[next - 1], round: Draw.roundAt(Date.now()) + DRAW_ROUNDS_AHEAD, requested_at: new Date().toISOString(), requested_by: session.uid });
+  if (!picks.some(p => !p.ticket) && next <= drawTotal(row) && Number(k) === next) {
+    const { error } = await supabase.from('raffle_draw_picks').insert({ campaign_id: c.id, k: next, amount: next <= row.prizes.length ? row.prizes[next - 1] : 0, round: Draw.roundAt(Date.now()) + DRAW_ROUNDS_AHEAD, requested_at: new Date().toISOString(), requested_by: session.uid });
     if (error && error.code !== '23505') throw httpError(500, error.message);
   }
   return drawAdmin(c);
@@ -6198,9 +6221,9 @@ async function publicDrawPage(b) {
     org: { name: org ? org.name : '', lottery: org && org.lottery_reg_number ? { number: org.lottery_reg_number, authority: org.lottery_authority || null } : null },
     sales_open: campaignOpenState(c) === 'open',
     locked_at: row.locked_at || null, fingerprint: row.fingerprint || null, entry_count: row.entry_count || null,
-    prizes: (row.prizes || []).map(Number),
-    picks: picks.filter(p => p.ticket).map(p => ({ k: p.k, amount: Number(p.amount), ticket: p.ticket, round: Number(p.round), randomness: p.randomness, requested_at: p.requested_at, drawn_at: p.drawn_at })),
-    pending: open ? { k: open.k, amount: Number(open.amount), round: Number(open.round), ready_in_ms: Math.max(0, Draw.roundTime(Number(open.round)) - Date.now()) } : null,
+    prizes: (row.prizes || []).map(Number), extras: row.extras || [],
+    picks: picks.filter(p => p.ticket).map(p => ({ k: p.k, amount: Number(p.amount), label: drawExtraLabel(row, p.k), ticket: p.ticket, round: Number(p.round), randomness: p.randomness, requested_at: p.requested_at, drawn_at: p.drawn_at })),
+    pending: open ? { k: open.k, amount: Number(open.amount), label: drawExtraLabel(row, open.k), round: Number(open.round), ready_in_ms: Math.max(0, Draw.roundTime(Number(open.round)) - Date.now()) } : null,
     history: (row.log || []).map(l => ({ at: l.at, what: l.what, entry_count: l.entry_count, fingerprint: l.fingerprint, reason: l.reason })),
   };
   drawPageCache.set(key, { at: Date.now(), value });
@@ -6228,7 +6251,8 @@ async function publicDrawCheck(b) {
   const won = picks.find(p => p.ticket === label);
   if (row.locked_at) {
     const full = await drawRow(row.campaign_id, 'entries');
-    return { found: true, ticket: label, locked: true, status: (full.entries || []).includes(label) ? 'in' : 'out', won: won ? Number(won.amount) : null };
+    const extra = won ? drawExtraLabel(row, won.k) : null;   // a consolation prize has no amount: it comes with its name
+    return { found: true, ticket: label, locked: true, status: (full.entries || []).includes(label) ? 'in' : 'out', won: won ? Number(won.amount) : null, ...(extra ? { won_label: extra } : {}) };
   }
   let status = 'not_sold';
   if (t.status === 'cash_pending' || t.status === 'held') status = 'not_paid';

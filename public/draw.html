@@ -46,6 +46,7 @@
   ol.board .tk { font-family:var(--font-head); font-size:26px; font-weight:600; font-variant-numeric:tabular-nums; margin-left:auto; color:var(--pine); }
   ol.board .tk.none { color:var(--stone); }
   ol.board li.new { background:var(--brass-dim); border-radius:10px; }
+  ol.board li.sub { padding-top:18px; font-size:17px; color:var(--stone); }
 
   ol.steps { list-style:none; margin:0; padding:0; counter-reset:s; }
   ol.steps li { position:relative; padding:0 0 18px 50px; counter-increment:s; }
@@ -165,16 +166,29 @@ function prizeName(prizes, k) {
   const place = prizes.length - k + 1;
   return place === 1 ? '1st prize' : place === 2 ? '2nd prize' : place === 3 ? '3rd prize' : 'Runner-up';
 }
+// Cash prizes are drawn first (smallest first), then the consolation prizes (goods, each with a name): prize number k counts through both.
+const totalOf = (d) => d.prizes.length + (d.extras || []).length;
+function prizeText(d, k) {
+  const cash = d.prizes.length;
+  return k > cash ? `Consolation prize · ${(d.extras || [])[k - cash - 1] || ''}` : `${prizeName(d.prizes, k)} · ${money(d.prizes[k - 1])}`;
+}
 const current = () => practice || live;
 const revealed = () => practice ? practice.picks : live.picks.filter(p => shown.has(p.k));
 
 function paintBoard(newK) {
-  const d = current(), prizes = d.prizes, done = new Map(revealed().map(p => [p.k, p]));
+  const d = current(), prizes = d.prizes, extras = d.extras || [], done = new Map(revealed().map(p => [p.k, p]));
   $('boardTitle').textContent = practice ? 'Practice winners' : 'Winners';
+  const ticket = (k) => { const p = done.get(k); return `<span class="tk ${p ? '' : 'none'}">${p ? esc(p.ticket) : '—'}</span>`; };
   let html = '';
   for (let k = prizes.length; k >= 1; k--) {
-    const p = done.get(k);
-    html += `<li class="${k === newK ? 'new' : ''}"><span class="nm">${prizeName(prizes, k)} <span class="amt">${money(prizes[k - 1])}</span></span><span class="tk ${p ? '' : 'none'}">${p ? esc(p.ticket) : '—'}</span></li>`;
+    html += `<li class="${k === newK ? 'new' : ''}"><span class="nm">${prizeName(prizes, k)} <span class="amt">${money(prizes[k - 1])}</span></span>${ticket(k)}</li>`;
+  }
+  if (extras.length) {
+    html += '<li class="sub"><b>Consolation prizes</b></li>';
+    for (let i = 0; i < extras.length; i++) {
+      const k = prizes.length + i + 1;
+      html += `<li class="${k === newK ? 'new' : ''}"><span class="nm">${esc(extras[i])}</span>${ticket(k)}</li>`;
+    }
   }
   $('board').innerHTML = html || '<li class="muted">The prizes have not been entered yet.</li>';
 }
@@ -206,14 +220,14 @@ async function settle(label) {
 function rest() {
   if (practice) {
     const last = practice.picks[practice.picks.length - 1];
-    $('what').textContent = last ? `${prizeName(practice.prizes, last.k)} · ${money(last.amount)}` : 'Practice draw ready';
+    $('what').textContent = last ? prizeText(practice, last.k) : 'Practice draw ready';
     reels(last ? last.ticket : '?????', last ? 'done' : 'spin');
-    $('note').textContent = practice.picks.length >= practice.prizes.length ? 'Practice finished. Nothing here counts.' : `${practice.list.length.toLocaleString('en-GB')} tickets in this practice. Press the button to draw.`;
+    $('note').textContent = practice.picks.length >= totalOf(practice) ? 'Practice finished. Nothing here counts.' : `${practice.list.length.toLocaleString('en-GB')} tickets in this practice. Press the button to draw.`;
     return;
   }
-  const picks = revealed(), last = picks[picks.length - 1], total = live.prizes.length;
+  const picks = revealed(), last = picks[picks.length - 1], total = totalOf(live);
   if (last) {
-    $('what').textContent = `${prizeName(live.prizes, last.k)} · ${money(last.amount)}`;
+    $('what').textContent = prizeText(live, last.k);
     reels(last.ticket, 'done');
     $('note').textContent = picks.length >= total ? 'All prizes have been drawn. Congratulations to the winners, and thank you everyone!' : `Winning ticket ${last.ticket}. ${total - picks.length} still to draw.`;
   } else {
@@ -223,14 +237,14 @@ function rest() {
   }
 }
 function paintStatus() {
-  const d = live, done = d.picks.length, total = d.prizes.length;
+  const d = live, done = d.picks.length, total = totalOf(d);
   $('status').textContent = done && done >= total ? 'The draw is complete' : d.pending || done ? 'The draw is happening now' : d.locked_at ? 'Ticket sales are closed. The list is locked.' : d.sales_open ? 'Tickets are still on sale' : 'Ticket sales are closed';
 }
 
 // ----- how it works, with today's facts filled in
 function paintSteps() {
-  const d = practice ? { locked_at: practice.at, fingerprint: practice.print, entry_count: practice.list.length, picks: practice.picks, prizes: practice.prizes } : live;
-  const all = d.prizes.length && d.picks.length >= d.prizes.length;
+  const d = practice ? { locked_at: practice.at, fingerprint: practice.print, entry_count: practice.list.length, picks: practice.picks, prizes: practice.prizes, extras: practice.extras } : live;
+  const all = totalOf(d) && d.picks.length >= totalOf(d);
   const last = d.picks[d.picks.length - 1];
   const lock = d.locked_at
     ? `<span class="code">${practice ? 'Practice list' : 'Locked ' + esc(when(d.locked_at))} · ${d.entry_count.toLocaleString('en-GB')} tickets<strong>${shortCode(d.fingerprint)}</strong><small>${d.fingerprint}</small></span>` : '';
@@ -280,7 +294,7 @@ async function apply(next) {
   if (fresh.length) {
     busy = true;
     for (const p of fresh) {
-      $('what').textContent = `${prizeName(live.prizes, p.k)} · ${money(p.amount)}`;
+      $('what').textContent = prizeText(live, p.k);
       $('note').textContent = 'And the winning ticket is…';
       if (!spinTimer) spin(p.ticket.length);
       await settle(p.ticket);
@@ -295,7 +309,7 @@ async function apply(next) {
   }
   paintAll();
   if (live.pending) {
-    $('what').textContent = `Drawing: ${prizeName(live.prizes, live.pending.k)} · ${money(live.pending.amount)}`;
+    $('what').textContent = `Drawing: ${prizeText(live, live.pending.k)}`;
     spin(5);
     $('note').textContent = `Waiting for public number #${live.pending.round}…`;
   }
@@ -303,7 +317,7 @@ async function apply(next) {
 function wait() {
   if (document.hidden) return 20000;
   if (live && live.pending) return 1500;
-  if (live && live.locked_at && live.picks.length < live.prizes.length) return 4000;
+  if (live && live.locked_at && live.picks.length < totalOf(live)) return 4000;
   return 30000;
 }
 async function poll() {
@@ -325,7 +339,7 @@ async function startPractice() {
     if (!tickets.length) throw new Error('There are no paid tickets to practise with yet.');
     const prizes = live.prizes.length ? live.prizes : [100, 300, 500];
     const list = DrawCore.sortTickets(tickets);
-    practice = { at: new Date().toISOString(), list, print: await DrawCore.fingerprint(list), prizes, picks: [] };
+    practice = { at: new Date().toISOString(), list, print: await DrawCore.fingerprint(list), prizes, extras: live.prizes.length ? (live.extras || []) : [], picks: [] };
     $('flag').hidden = false; $('practiceBtns').hidden = false; $('pNext').disabled = false;
     paintAll();
     document.querySelector('.stage').scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'start' });
@@ -340,10 +354,10 @@ function endPractice(message) {
   if (message) $('note').textContent = message;
 }
 async function practiceNext() {
-  if (busy || !practice || practice.picks.length >= practice.prizes.length) return;
+  if (busy || !practice || practice.picks.length >= totalOf(practice)) return;
   busy = true; $('pNext').disabled = true; $('pEnd').disabled = true;
-  const p = practice, k = p.picks.length + 1, amount = p.prizes[k - 1];
-  $('what').textContent = `Practice: ${prizeName(p.prizes, k)} · ${money(amount)}`;
+  const p = practice, k = p.picks.length + 1, amount = p.prizes[k - 1] || 0;
+  $('what').textContent = `Practice: ${prizeText(p, k)}`;
   spin(5);
   let failed = '';
   try {
@@ -363,7 +377,7 @@ async function practiceNext() {
     $('note').textContent = `Practice winner: ticket ${ticket}. Public number #${round}.`;
   } catch (e) { failed = e.message; stopSpin(); $('note').textContent = failed; }
   busy = false; $('pEnd').disabled = false;
-  $('pNext').disabled = practice.picks.length >= practice.prizes.length;
+  $('pNext').disabled = practice.picks.length >= totalOf(practice);
 }
 
 // ----- check one ticket
@@ -375,8 +389,9 @@ async function checkTicket(e) {
   $('checkBtn').disabled = true; say('plain', 'Looking…');
   try {
     const r = await api('public_draw_check', { campaign_id: live.campaign.id, ticket });
-    const t = `<b>${esc(r.ticket || ticket)}</b>`, done = live.prizes.length && live.picks.length >= live.prizes.length;
+    const t = `<b>${esc(r.ticket || ticket)}</b>`, done = totalOf(live) && live.picks.length >= totalOf(live);
     if (!r.found) say('bad', `There is no ticket ${t} in this raffle. Please check the number.`);
+    else if (r.won_label) say('good', `🎉 Ticket ${t} has won a consolation prize: <b>${esc(r.won_label)}</b>! The parish office will be in touch.`);
     else if (r.won) say('good', `🎉 Ticket ${t} has won <b>${money(r.won)}</b>! The parish office will be in touch.`);
     else if (r.status === 'in' && r.locked) say(done ? 'plain' : 'good', done ? `Ticket ${t} was in the draw. It did not win this time — thank you for supporting the church.` : `Ticket ${t} is in the draw ✓ It has not won a prize so far.`);
     else if (r.status === 'in') say('good', `Ticket ${t} is paid for and will be in the draw ✓`);
@@ -408,7 +423,7 @@ async function verify() {
       const ticket = await DrawCore.winner(list, print, randomness, p.k, taken);
       const ok = randomness === p.randomness && ticket === p.ticket && later;
       good = good && ok; taken.add(p.ticket);
-      add(`${mark(ok)} ${prizeName(d.prizes, p.k)} ${money(p.amount)}: <a href="${DrawCore.roundUrl(DrawCore.BEACON.relays[0], p.round)}" target="_blank" rel="noopener">public number #${p.round}</a>, published ${esc(when(DrawCore.roundTime(p.round)))} (${later ? 'after' : 'NOT after'} the list was locked), gives ticket <b>${esc(ticket)}</b>.`);
+      add(`${mark(ok)} ${prizeText(d, p.k)}: <a href="${DrawCore.roundUrl(DrawCore.BEACON.relays[0], p.round)}" target="_blank" rel="noopener">public number #${p.round}</a>, published ${esc(when(DrawCore.roundTime(p.round)))} (${later ? 'after' : 'NOT after'} the list was locked), gives ticket <b>${esc(ticket)}</b>.`);
     }
     add(good ? '<span class="ok">Everything matches.</span> These are exactly the results the locked list and the public numbers give.' : '<span class="no">Something does not match.</span> Please tell the parish office.');
   } catch (e) { add(`<span class="no">${esc(e.message)}</span>`); }
