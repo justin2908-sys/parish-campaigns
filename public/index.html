@@ -4643,15 +4643,17 @@ async function drawAct(action, body, done) {
     mine.d = d; mine.error = '';
     if (done) toast(done);
     const won = d.picks.filter(p => p.ticket);
-    if (before !== null && won.length > before) toast(`✓ ${drawPrizeName(d, won[won.length - 1].k)}: ticket ${won[won.length - 1].ticket}`);
+    if (before !== null && won.length > before) toast(won.length - before > 1 ? `✓ ${won.length - before} consolation prizes drawn` : `✓ ${drawPrizeName(d, won[won.length - 1].k)}: ticket ${won[won.length - 1].ticket}`);
   } catch (e) { mine.error = e.message; toast(e.message, 'error'); }
   mine.busy = false;
   if (!drawHere(mine)) return;
   drawPaint();
   if (mine.d && mine.d.picks.some(p => !p.ticket)) mine.timer = setTimeout(() => { if (drawHere(mine)) drawAct('draw_get', {}); }, 1500);
 }
-function drawPrizeName(d, k) { const place = d.prizes.length - k + 1; return place === 1 ? '1st prize' : place === 2 ? '2nd prize' : place === 3 ? '3rd prize' : 'Runner-up'; }
+function drawPrizeName(d, k) { if (k > d.prizes.length) return 'Consolation prize'; const place = d.prizes.length - k + 1; return place === 1 ? '1st prize' : place === 2 ? '2nd prize' : place === 3 ? '3rd prize' : 'Runner-up'; }
 const drawMoney = (a) => '£' + Number(a).toLocaleString('en-GB', { maximumFractionDigits: 2 });
+// What prize number k is: "1st prize £1,200", or for the consolation prizes "Consolation prize · Hamper".
+const drawPrizeLine = (d, k) => { if (k > d.prizes.length) { const n = (d.extras || [])[k - d.prizes.length - 1]; return n && n !== 'Consolation prize' ? `Consolation prize · ${n}` : 'Consolation prize'; } return `${drawPrizeName(d, k)} ${drawMoney(d.prizes[k - 1])}`; };
 const drawUrl = () => location.origin + (draw.d.slug ? '/draw/' + draw.d.slug : '/draw.html?c=' + draw.id);
 function drawCopy(practice) {
   const u = practice ? drawUrl() + (drawUrl().includes('?') ? '&' : '?') + 'practice=' + draw.d.practice_key : drawUrl();
@@ -4659,7 +4661,9 @@ function drawCopy(practice) {
 }
 function drawSavePrizes() {
   const list = document.getElementById('drawPrizes').value.split(/[,;\n]+/).map(s => s.replace(/[£\s]/g, '')).filter(Boolean);
-  drawAct('draw_save', { prizes: list.map(Number) }, '✓ Prizes saved');
+  const n = Math.floor(Number(document.getElementById('drawExtras').value) || 0);
+  if (n < 0 || n > 50) return toast('Enter between 0 and 50 consolation prizes.', 'error');
+  drawAct('draw_save', { prizes: list.map(Number), extras: new Array(n).fill('Consolation prize') }, '✓ Prizes saved');
 }
 function drawDoLock() {
   const c = draw.d.counts;
@@ -4675,9 +4679,10 @@ function drawPaint() {
   const el = draw && adminEl(draw.seq); if (!el) return;
   const d = draw.d;
   if (!d) { el.innerHTML = `<div class="card"><div class="error">${esc(draw.error || 'Could not load the draw.')}</div><button class="small" style="min-height:44px" onclick="setAdminTab('campaigns')">← Campaigns</button></div>`; return; }
-  const won = d.picks.filter(p => p.ticket), waiting = d.picks.find(p => !p.ticket), total = d.prizes.length, next = d.picks.length + 1;
+  const won = d.picks.filter(p => p.ticket), waiting = d.picks.find(p => !p.ticket), total = d.prizes.length + (d.extras || []).length, next = d.picks.length + 1;
   const big = 'width:100%;min-height:56px;font-size:18px';
   const prizesText = [...d.prizes].sort((a, b) => b - a).join(', ');
+  const extrasCount = (d.extras || []).length;
   let act = '';
   if (!d.locked_at) {
     const c = d.counts;
@@ -4694,13 +4699,13 @@ function drawPaint() {
       <p><b>${d.entry_count.toLocaleString('en-GB')}</b> tickets. Ticket sales are closed. Code of the list:</p>
       <p style="font-family:ui-monospace,Consolas,monospace;font-size:24px;font-weight:700;margin:0 0 6px">${code}</p>
       <p class="muted">Ask your witnesses to write this down or photograph it before you draw.</p>
-      ${waiting ? `<button class="primary" data-drawbtn disabled style="${big}">Drawing ${drawMoney(waiting.amount)}… waiting for the public number</button>`
-        : next <= total ? `<button class="primary" data-drawbtn style="${big}" onclick="drawAct('draw_next', { k: ${next} })">Draw ${drawPrizeName(d, next)} — ${drawMoney(d.prizes[next - 1])} (${next} of ${total})</button>`
+      ${waiting ? `<button class="primary" data-drawbtn disabled style="${big}">Drawing ${waiting.k > d.prizes.length ? 'the consolation prizes' : esc(drawPrizeLine(d, waiting.k))}… waiting for the public number</button>`
+        : next <= total ? `<button class="primary" data-drawbtn style="${big}" onclick="drawAct('draw_next', { k: ${next} })">${next > d.prizes.length ? `Draw all ${total - d.prizes.length} consolation prizes together` : `Draw ${esc(drawPrizeName(d, next) + ' — ' + drawMoney(d.prizes[next - 1]))} (${next} of ${d.prizes.length})`}</button>`
         : '<p class="info">✓ Every prize has been drawn.</p>'}
       ${d.picks.length ? '' : '<p style="margin:10px 0 0"><button class="small" data-drawbtn style="min-height:44px" onclick="drawDoUnlock()">Unlock the list</button></p>'}</div>`;
   }
   const rows = [...won].reverse().map(p => `<div style="border-top:1px solid var(--line);padding:10px 0">
-      <div style="font-size:16px"><b>${drawPrizeName(d, p.k)} ${drawMoney(p.amount)}</b> — ticket <b>${esc(p.ticket)}</b></div>
+      <div style="font-size:16px"><b>${esc(drawPrizeLine(d, p.k))}</b> — ticket <b>${esc(p.ticket)}</b></div>
       ${draw.names && p.winner ? `<div class="muted" style="font-size:15px;overflow-wrap:anywhere">${esc(p.winner.name || 'No name')} · ${esc(p.winner.contact || 'no mobile or email')} · ${esc(p.winner.sold_by || '')}</div>` : ''}</div>`).join('');
   el.innerHTML = `<div class="drw">
     <div class="card"><div class="fh-top gw-switchrow"><h3>Prize draw — ${esc(d.campaign.name)}</h3></div>
@@ -4710,10 +4715,12 @@ function drawPaint() {
       <div class="fh-tools"><button class="small" onclick="drawCopy()">Copy link</button><button class="small" ${d.published ? '' : 'disabled'} onclick="window.open(drawUrl(), '_blank')">View the page</button></div>
       ${d.practice_key && d.published ? '<p class="muted" style="margin:12px 0 8px">To rehearse with your committee, send them the private practice link. Only that link has the practice button, and it stops working when you lock the list.</p><button class="small" onclick="drawCopy(true)">Copy committee practice link</button>' : ''}</div>
     <div class="card"><h3>Prizes</h3>
-      ${d.locked_at ? `<p>${d.prizes.length} prizes: ${[...d.prizes].sort((a, b) => b - a).map(drawMoney).join(', ')}</p>`
+      ${d.locked_at ? `<p>${d.prizes.length} prizes: ${[...d.prizes].sort((a, b) => b - a).map(drawMoney).join(', ')}</p>${extrasCount ? `<p>${extrasCount} consolation prizes, drawn together after the cash prizes</p>` : ''}`
         : `<label for="drawPrizes">Amounts in £, separated by commas</label><input id="drawPrizes" inputmode="text" value="${esc(prizesText)}" placeholder="1200, 500, 300, 100" style="width:100%">
-           <button class="small" data-drawbtn style="min-height:44px;margin-top:8px" onclick="drawSavePrizes()">Save prizes</button>
-           <p class="muted">The smallest is drawn first and the biggest last.</p>`}</div>
+           <p class="muted" style="margin:4px 0 14px">The smallest is drawn first and the biggest last.</p>
+           <label for="drawExtras">How many consolation prizes? (leave 0 for none)</label><input id="drawExtras" type="number" inputmode="numeric" min="0" max="50" value="${extrasCount}" style="width:100%">
+           <p class="muted" style="margin:4px 0 0">All of them are drawn together, with one press, after the cash prizes. A ticket that has already won is not drawn again.</p>
+           <button class="small" data-drawbtn style="min-height:44px;margin-top:8px" onclick="drawSavePrizes()">Save prizes</button>`}</div>
     ${act}
     ${won.length ? `<div class="card"><h3>Winners</h3>
       <label style="display:flex;align-items:center;gap:10px;min-height:44px;margin:0"><input type="checkbox" style="width:22px;height:22px" ${draw.names ? 'checked' : ''} onchange="draw.names = this.checked; drawPaint()"> <span>Show names and numbers (not on a projector)</span></label>${rows}</div>` : ''}</div>`;

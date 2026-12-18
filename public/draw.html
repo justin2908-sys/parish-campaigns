@@ -30,6 +30,13 @@
   .stage .what { font-family:var(--font-caps); font-size:18px; color:var(--brass-bright); margin:0 0 12px; }
   .reels { display:flex; justify-content:center; gap:6px; margin:0 0 12px; }
   .reel { flex:0 1 54px; min-width:0; height:76px; display:grid; place-items:center; border-radius:10px; background:#F6F3E6; color:var(--pine-deep); font-family:var(--font-head); font-weight:600; font-size:44px; font-variant-numeric:tabular-nums; border:3px solid transparent; }
+  .group { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin:0 0 12px; }
+  .group .chip { display:grid; gap:2px; padding:10px 6px; border-radius:10px; background:#F6F3E6; color:var(--pine-deep); border:3px solid var(--brass-bright); min-width:0; }
+  .group .chip b { font-family:var(--font-head); font-weight:600; font-size:30px; font-variant-numeric:tabular-nums; line-height:1.1; overflow-wrap:anywhere; }
+  .group .chip small { font-size:15px; color:var(--slate); overflow-wrap:anywhere; }
+  .group .chip.spin b { color:#8b8f86; }
+  @media (min-width:520px) { .group { grid-template-columns:repeat(4,minmax(0,1fr)); } }
+  body.big .group .chip b { font-size:48px; } body.big .group .chip small { font-size:20px; }
   .reel.spin { color:#8b8f86; }
   .reel.done { border-color:var(--brass-bright); }
   .stage .note { margin:0; font-size:16px; line-height:1.45; min-height:2.9em; }
@@ -46,6 +53,7 @@
   ol.board .tk { font-family:var(--font-head); font-size:26px; font-weight:600; font-variant-numeric:tabular-nums; margin-left:auto; color:var(--pine); }
   ol.board .tk.none { color:var(--stone); }
   ol.board li.new { background:var(--brass-dim); border-radius:10px; }
+  ol.board li.sub { padding-top:18px; font-size:17px; color:var(--slate); }
 
   ol.steps { list-style:none; margin:0; padding:0; counter-reset:s; }
   ol.steps li { position:relative; padding:0 0 18px 50px; counter-increment:s; }
@@ -90,6 +98,7 @@
     <span class="practice-flag" id="flag" hidden>PRACTICE — this is not the real draw</span>
     <p class="what" id="what"></p>
     <div class="reels" id="reels" aria-hidden="true"></div>
+    <div class="group" id="group" style="display:none"></div>
     <p class="note" id="note" role="status" aria-live="polite"></p>
     <div class="row" id="practiceBtns" hidden>
       <button class="btn solid" type="button" id="pNext">Draw the next practice prize</button>
@@ -165,16 +174,46 @@ function prizeName(prizes, k) {
   const place = prizes.length - k + 1;
   return place === 1 ? '1st prize' : place === 2 ? '2nd prize' : place === 3 ? '3rd prize' : 'Runner-up';
 }
+// Cash prizes are drawn first (smallest first), then the consolation prizes (goods, each with a name): prize number k counts through both.
+const totalOf = (d) => d.prizes.length + (d.extras || []).length;
+const GENERIC = 'Consolation prize';   // the usual name; a different name (if the office ever gives one) is shown after it
+function prizeText(d, k) {
+  const cash = d.prizes.length, name = (d.extras || [])[k - cash - 1];
+  return k > cash ? (name && name !== GENERIC ? `${GENERIC} · ${name}` : GENERIC) : `${prizeName(d.prizes, k)} · ${money(d.prizes[k - 1])}`;
+}
+// The consolation prizes are all drawn with one press, from one public number, and shown together.
+function groupTitle(d) {
+  const names = [...new Set(d.extras || [])], n = (d.extras || []).length;
+  return names.length === 1 && names[0] !== GENERIC ? `Consolation prizes · ${n} × ${names[0]}` : 'Consolation prizes';
+}
+function hideGroup() { $('group').style.display = 'none'; $('reels').style.display = ''; }
+function showGroup(d, picks, spinning) {   // picks: the consolation picks to show; spinning: question marks while we wait
+  const cash = d.prizes.length, got = new Map(picks.map(p => [p.k, p]));
+  let html = '';
+  for (let i = 0; i < (d.extras || []).length; i++) {
+    const p = got.get(cash + i + 1);
+    html += `<div class="chip ${p && !spinning ? '' : 'spin'}"><b>${p && !spinning ? esc(p.ticket) : '?????'}</b>${d.extras[i] !== GENERIC ? `<small>${esc(d.extras[i])}</small>` : ''}</div>`;
+  }
+  $('group').innerHTML = html;
+  $('reels').style.display = 'none'; $('group').style.display = '';
+}
 const current = () => practice || live;
 const revealed = () => practice ? practice.picks : live.picks.filter(p => shown.has(p.k));
 
 function paintBoard(newK) {
-  const d = current(), prizes = d.prizes, done = new Map(revealed().map(p => [p.k, p]));
+  const d = current(), prizes = d.prizes, extras = d.extras || [], done = new Map(revealed().map(p => [p.k, p]));
   $('boardTitle').textContent = practice ? 'Practice winners' : 'Winners';
+  const ticket = (k) => { const p = done.get(k); return `<span class="tk ${p ? '' : 'none'}">${p ? esc(p.ticket) : '—'}</span>`; };
   let html = '';
   for (let k = prizes.length; k >= 1; k--) {
-    const p = done.get(k);
-    html += `<li class="${k === newK ? 'new' : ''}"><span class="nm">${prizeName(prizes, k)} <span class="amt">${money(prizes[k - 1])}</span></span><span class="tk ${p ? '' : 'none'}">${p ? esc(p.ticket) : '—'}</span></li>`;
+    html += `<li class="${k === newK ? 'new' : ''}"><span class="nm">${prizeName(prizes, k)} <span class="amt">${money(prizes[k - 1])}</span></span>${ticket(k)}</li>`;
+  }
+  if (extras.length) {
+    html += '<li class="sub"><b>Consolation prizes</b></li>';
+    for (let i = 0; i < extras.length; i++) {
+      const k = prizes.length + i + 1;
+      html += `<li class="${k === newK ? 'new' : ''}"><span class="nm">${esc(extras[i])}</span>${ticket(k)}</li>`;
+    }
   }
   $('board').innerHTML = html || '<li class="muted">The prizes have not been entered yet.</li>';
 }
@@ -204,17 +243,20 @@ async function settle(label) {
 
 // ----- what the stage says when nothing is moving
 function rest() {
+  hideGroup();
   if (practice) {
     const last = practice.picks[practice.picks.length - 1];
-    $('what').textContent = last ? `${prizeName(practice.prizes, last.k)} · ${money(last.amount)}` : 'Practice draw ready';
-    reels(last ? last.ticket : '?????', last ? 'done' : 'spin');
-    $('note').textContent = practice.picks.length >= practice.prizes.length ? 'Practice finished. Nothing here counts.' : `${practice.list.length.toLocaleString('en-GB')} tickets in this practice. Press the button to draw.`;
+    if (last && last.k > practice.prizes.length) showGroup(practice, practice.picks.filter(p => p.k > practice.prizes.length));
+    $('what').textContent = last ? (last.k > practice.prizes.length ? groupTitle(practice) : prizeText(practice, last.k)) : 'Practice draw ready';
+    if (!last || last.k <= practice.prizes.length) reels(last ? last.ticket : '?????', last ? 'done' : 'spin');
+    $('note').textContent = practice.picks.length >= totalOf(practice) ? 'Practice finished. Nothing here counts.' : `${practice.list.length.toLocaleString('en-GB')} tickets in this practice. Press the button to draw.`;
     return;
   }
-  const picks = revealed(), last = picks[picks.length - 1], total = live.prizes.length;
+  const picks = revealed(), last = picks[picks.length - 1], total = totalOf(live);
   if (last) {
-    $('what').textContent = `${prizeName(live.prizes, last.k)} · ${money(last.amount)}`;
-    reels(last.ticket, 'done');
+    const inGroup = last.k > live.prizes.length;
+    $('what').textContent = inGroup ? groupTitle(live) : prizeText(live, last.k);
+    if (inGroup) showGroup(live, picks.filter(p => p.k > live.prizes.length)); else reels(last.ticket, 'done');
     $('note').textContent = picks.length >= total ? 'All prizes have been drawn. Congratulations to the winners, and thank you everyone!' : `Winning ticket ${last.ticket}. ${total - picks.length} still to draw.`;
   } else {
     $('what').textContent = live.locked_at ? 'Ready to draw' : 'The draw has not started';
@@ -223,14 +265,14 @@ function rest() {
   }
 }
 function paintStatus() {
-  const d = live, done = d.picks.length, total = d.prizes.length;
+  const d = live, done = d.picks.length, total = totalOf(d);
   $('status').textContent = done && done >= total ? 'The draw is complete' : d.pending || done ? 'The draw is happening now' : d.locked_at ? 'Ticket sales are closed. The list is locked.' : d.sales_open ? 'Tickets are still on sale' : 'Ticket sales are closed';
 }
 
 // ----- how it works, with today's facts filled in
 function paintSteps() {
-  const d = practice ? { locked_at: practice.at, fingerprint: practice.print, entry_count: practice.list.length, picks: practice.picks, prizes: practice.prizes } : live;
-  const all = d.prizes.length && d.picks.length >= d.prizes.length;
+  const d = practice ? { locked_at: practice.at, fingerprint: practice.print, entry_count: practice.list.length, picks: practice.picks, prizes: practice.prizes, extras: practice.extras } : live;
+  const all = totalOf(d) && d.picks.length >= totalOf(d);
   const last = d.picks[d.picks.length - 1];
   const lock = d.locked_at
     ? `<span class="code">${practice ? 'Practice list' : 'Locked ' + esc(when(d.locked_at))} · ${d.entry_count.toLocaleString('en-GB')} tickets<strong>${shortCode(d.fingerprint)}</strong><small>${d.fingerprint}</small></span>` : '';
@@ -279,8 +321,9 @@ async function apply(next) {
   const fresh = live.picks.filter(p => !shown.has(p.k));
   if (fresh.length) {
     busy = true;
-    for (const p of fresh) {
-      $('what').textContent = `${prizeName(live.prizes, p.k)} · ${money(p.amount)}`;
+    for (const p of fresh.filter(x => x.k <= live.prizes.length)) {
+      hideGroup();
+      $('what').textContent = prizeText(live, p.k);
       $('note').textContent = 'And the winning ticket is…';
       if (!spinTimer) spin(p.ticket.length);
       await settle(p.ticket);
@@ -289,21 +332,35 @@ async function apply(next) {
       paintBoard(p.k); paintSteps(); paintStatus(); $('verifyCard').hidden = false; paintAbout();
       await sleep(2500);
     }
+    const group = fresh.filter(x => x.k > live.prizes.length);
+    if (group.length) {   // all the consolation prizes come up together
+      stopSpin();
+      $('what').textContent = groupTitle(live);
+      $('note').textContent = 'And the winning tickets are…';
+      showGroup(live, group, true);
+      if (!calm) await sleep(2500);
+      showGroup(live, group);
+      group.forEach(x => shown.add(x.k));
+      $('note').textContent = `Winning tickets: ${group.map(x => x.ticket).join(', ')}.`;
+      paintBoard(); paintSteps(); paintStatus(); $('verifyCard').hidden = false; paintAbout();
+      await sleep(2500);
+    }
     busy = false;
     rest();
     return;
   }
   paintAll();
   if (live.pending) {
-    $('what').textContent = `Drawing: ${prizeName(live.prizes, live.pending.k)} · ${money(live.pending.amount)}`;
-    spin(5);
+    const groupPending = live.pending.k > live.prizes.length;
+    $('what').textContent = `Drawing: ${groupPending ? groupTitle(live) : prizeText(live, live.pending.k)}`;
+    if (groupPending) showGroup(live, [], true); else { hideGroup(); spin(5); }
     $('note').textContent = `Waiting for public number #${live.pending.round}…`;
   }
 }
 function wait() {
   if (document.hidden) return 20000;
   if (live && live.pending) return 1500;
-  if (live && live.locked_at && live.picks.length < live.prizes.length) return 4000;
+  if (live && live.locked_at && live.picks.length < totalOf(live)) return 4000;
   return 30000;
 }
 async function poll() {
@@ -325,7 +382,7 @@ async function startPractice() {
     if (!tickets.length) throw new Error('There are no paid tickets to practise with yet.');
     const prizes = live.prizes.length ? live.prizes : [100, 300, 500];
     const list = DrawCore.sortTickets(tickets);
-    practice = { at: new Date().toISOString(), list, print: await DrawCore.fingerprint(list), prizes, picks: [] };
+    practice = { at: new Date().toISOString(), list, print: await DrawCore.fingerprint(list), prizes, extras: live.prizes.length ? (live.extras || []) : [], picks: [] };
     $('flag').hidden = false; $('practiceBtns').hidden = false; $('pNext').disabled = false;
     paintAll();
     document.querySelector('.stage').scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'start' });
@@ -340,11 +397,13 @@ function endPractice(message) {
   if (message) $('note').textContent = message;
 }
 async function practiceNext() {
-  if (busy || !practice || practice.picks.length >= practice.prizes.length) return;
+  if (busy || !practice || practice.picks.length >= totalOf(practice)) return;
   busy = true; $('pNext').disabled = true; $('pEnd').disabled = true;
-  const p = practice, k = p.picks.length + 1, amount = p.prizes[k - 1];
-  $('what').textContent = `Practice: ${prizeName(p.prizes, k)} · ${money(amount)}`;
-  spin(5);
+  const p = practice, k = p.picks.length + 1, cash = p.prizes.length, total = totalOf(p);
+  const ks = []; for (let i = k; i <= (k === cash + 1 ? total : k); i++) ks.push(i);   // the consolation prizes are drawn together
+  const together = ks.length > 1 || k > cash;
+  $('what').textContent = `Practice: ${together ? groupTitle(p) : prizeText(p, k)}`;
+  if (together) showGroup(p, [], true); else { hideGroup(); spin(5); }
   let failed = '';
   try {
     $('note').textContent = 'Asking which public number comes next…';
@@ -355,15 +414,17 @@ async function practiceNext() {
     let randomness = null;
     for (let i = 0; i < 15 && !randomness; i++) { await sleep(i ? 1000 : 5000); randomness = await DrawCore.fetchRound(round, fetch.bind(window)); }
     if (!randomness) throw new Error('The public number has not arrived. Please try again.');
-    const ticket = await DrawCore.winner(p.list, p.print, randomness, k, new Set(p.picks.map(x => x.ticket)));
+    const taken = new Set(p.picks.map(x => x.ticket)), won = [];
+    for (const kk of ks) { const t = await DrawCore.winner(p.list, p.print, randomness, kk, taken); taken.add(t); won.push({ k: kk, amount: p.prizes[kk - 1] || 0, ticket: t, round, randomness }); }
     $('note').textContent = 'Got it. Calculating…';
-    await settle(ticket);
-    p.picks.push({ k, amount, ticket, round, randomness });
+    if (together) { if (!calm) await sleep(1500); } else await settle(won[0].ticket);
+    p.picks.push(...won);
+    if (together) showGroup(p, won);
     paintBoard(k); paintSteps();
-    $('note').textContent = `Practice winner: ticket ${ticket}. Public number #${round}.`;
+    $('note').textContent = together ? `Practice winners: ${won.map(x => x.ticket).join(', ')}. Public number #${round}.` : `Practice winner: ticket ${won[0].ticket}. Public number #${round}.`;
   } catch (e) { failed = e.message; stopSpin(); $('note').textContent = failed; }
   busy = false; $('pEnd').disabled = false;
-  $('pNext').disabled = practice.picks.length >= practice.prizes.length;
+  $('pNext').disabled = practice.picks.length >= totalOf(practice);
 }
 
 // ----- check one ticket
@@ -375,8 +436,9 @@ async function checkTicket(e) {
   $('checkBtn').disabled = true; say('plain', 'Looking…');
   try {
     const r = await api('public_draw_check', { campaign_id: live.campaign.id, ticket });
-    const t = `<b>${esc(r.ticket || ticket)}</b>`, done = live.prizes.length && live.picks.length >= live.prizes.length;
+    const t = `<b>${esc(r.ticket || ticket)}</b>`, done = totalOf(live) && live.picks.length >= totalOf(live);
     if (!r.found) say('bad', `There is no ticket ${t} in this raffle. Please check the number.`);
+    else if (r.won_label) say('good', `🎉 Ticket ${t} has won a <b>consolation prize</b>${r.won_label !== GENERIC ? ': ' + esc(r.won_label) : ''}! The parish office will be in touch.`);
     else if (r.won) say('good', `🎉 Ticket ${t} has won <b>${money(r.won)}</b>! The parish office will be in touch.`);
     else if (r.status === 'in' && r.locked) say(done ? 'plain' : 'good', done ? `Ticket ${t} was in the draw. It did not win this time — thank you for supporting the church.` : `Ticket ${t} is in the draw ✓ It has not won a prize so far.`);
     else if (r.status === 'in') say('good', `Ticket ${t} is paid for and will be in the draw ✓`);
@@ -408,7 +470,7 @@ async function verify() {
       const ticket = await DrawCore.winner(list, print, randomness, p.k, taken);
       const ok = randomness === p.randomness && ticket === p.ticket && later;
       good = good && ok; taken.add(p.ticket);
-      add(`${mark(ok)} ${prizeName(d.prizes, p.k)} ${money(p.amount)}: <a href="${DrawCore.roundUrl(DrawCore.BEACON.relays[0], p.round)}" target="_blank" rel="noopener">public number #${p.round}</a>, published ${esc(when(DrawCore.roundTime(p.round)))} (${later ? 'after' : 'NOT after'} the list was locked), gives ticket <b>${esc(ticket)}</b>.`);
+      add(`${mark(ok)} ${prizeText(d, p.k)}: <a href="${DrawCore.roundUrl(DrawCore.BEACON.relays[0], p.round)}" target="_blank" rel="noopener">public number #${p.round}</a>, published ${esc(when(DrawCore.roundTime(p.round)))} (${later ? 'after' : 'NOT after'} the list was locked), gives ticket <b>${esc(ticket)}</b>.`);
     }
     add(good ? '<span class="ok">Everything matches.</span> These are exactly the results the locked list and the public numbers give.' : '<span class="no">Something does not match.</span> Please tell the parish office.');
   } catch (e) { add(`<span class="no">${esc(e.message)}</span>`); }

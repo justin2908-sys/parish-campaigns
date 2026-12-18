@@ -163,6 +163,50 @@ test('the draw', async (t) => {
     assert.equal((await draw('draw_unlock', { campaign_id: c.id, reason: 'again please' })).status, 400);
     assert.equal((await draw('draw_save', { campaign_id: c.id, prizes: [5] })).status, 400);
   });
+  await t.test('consolation prizes (goods) are drawn after the cash prizes, from the same list, and nobody wins twice', async () => {
+    reset(); const c = await raffle(); await ready(c);
+    const saved = await ok('draw_save', { campaign_id: c.id, extras: ['2 x Hamper', ' Bottle of wine ', '', '3×Chocolates'] });
+    assert.deepEqual(saved.extras, ['Hamper', 'Hamper', 'Bottle of wine', 'Chocolates', 'Chocolates', 'Chocolates']);
+    assert.deepEqual(saved.prizes, [100, 100, 100, 100, 100, 300, 500, 1200], 'the cash prizes are untouched');
+    assert.equal((await draw('draw_save', { campaign_id: c.id, extras: 'Hamper' })).status, 400);
+    await ok('draw_lock', { campaign_id: c.id });
+    assert.equal((await draw('draw_save', { campaign_id: c.id, extras: ['Hamper'] })).status, 400, 'no change once locked');
+    let d;
+    for (let k = 1; k <= 8; k++) { await ok('draw_next', { campaign_id: c.id, k }); wait(); d = await ok('draw_get', { campaign_id: c.id }); }
+    assert.equal(d.picks.length, 8);
+    // ONE press draws all six consolation prizes, from one public number
+    const press = await ok('draw_next', { campaign_id: c.id, k: 9 });
+    assert.equal(press.picks.length, 14, 'all the consolation prizes are named by that one press');
+    assert.equal(new Set(press.picks.slice(8).map(p => p.round)).size, 1, 'one public number for all of them');
+    assert.ok(press.picks.slice(8).every(p => p.ticket === null), 'none is known before that number exists');
+    assert.equal((await ok('draw_next', { campaign_id: c.id, k: 9 })).picks.length, 14, 'a double press changes nothing');
+    assert.equal((await ok('draw_next', { campaign_id: c.id, k: 10 })).picks.length, 14, 'nor can they be pressed one by one');
+    wait(); d = await ok('draw_get', { campaign_id: c.id });
+    assert.deepEqual(d.picks.map(p => p.amount), [100, 100, 100, 100, 100, 300, 500, 1200, 0, 0, 0, 0, 0, 0]);
+    assert.deepEqual(d.picks.map(p => p.label), [null, null, null, null, null, null, null, null, 'Hamper', 'Hamper', 'Bottle of wine', 'Chocolates', 'Chocolates', 'Chocolates']);
+    assert.equal(new Set(d.picks.map(p => p.ticket)).size, 14, 'a ticket that won a cash prize cannot also win a consolation prize');
+    assert.equal((await ok('draw_next', { campaign_id: c.id, k: 15 })).picks.length, 14, 'no more than the prizes entered');
+    // the public page, and a stranger working the winners out again
+    const page = (await call('public_draw', { slug: 'svp-osterley' })).body;
+    assert.deepEqual(page.extras, saved.extras);
+    assert.equal(page.picks[8].label, 'Hamper'); assert.equal(page.picks[0].label, null);
+    const list = Draw.sortTickets((await call('public_draw_list', { campaign_id: c.id })).body.tickets), taken = new Set();
+    for (const p of page.picks) { assert.equal(await Draw.winner(list, page.fingerprint, p.randomness, p.k, taken), p.ticket); taken.add(p.ticket); }
+    const check = async (ticket) => (await call('public_draw_check', { campaign_id: c.id, ticket })).body;
+    const cons = await check(d.picks[10].ticket), cash = await check(d.picks[7].ticket);
+    assert.equal(cons.won_label, 'Bottle of wine'); assert.equal(cons.won, 0);
+    assert.equal(cash.won, 1200); assert.equal(cash.won_label, undefined);
+  });
+  await t.test('the list cannot be locked if there are fewer paid tickets than cash and consolation prizes together', async () => {
+    reset(); const c = await raffle(); await ready(c);
+    await ok('draw_save', { campaign_id: c.id, prizes: new Array(50).fill(10), extras: ['11 x Hamper'] });   // 61 prizes, 60 tickets
+    const r = await draw('draw_lock', { campaign_id: c.id });
+    assert.equal(r.status, 400); assert.match(r.body.error, /fewer paid tickets than prizes/);
+    assert.ok(!T('campaigns')[0].draw_locked_at, 'sales stay open');
+    assert.equal((await draw('draw_save', { campaign_id: c.id, extras: ['51 x Hamper'] })).status, 400, 'no more than 50 consolation prizes');
+    await ok('draw_save', { campaign_id: c.id, extras: ['10 x Hamper'] });
+    assert.equal((await ok('draw_lock', { campaign_id: c.id })).entry_count, 60);
+  });
   await t.test('before the first prize the list can be unlocked, and the history says why', async () => {
     reset(); const c = await raffle(); await ready(c);
     await ok('draw_lock', { campaign_id: c.id });
