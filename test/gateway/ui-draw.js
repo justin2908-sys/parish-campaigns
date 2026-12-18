@@ -116,10 +116,10 @@ const measure = (root) => ev(`(() => {
   check('a raffle has a "Prize draw" button under Campaigns', await waitFor(`[...document.querySelectorAll('button')].some(b => b.textContent.includes('Prize draw'))`));
   await click('button', 'Prize draw');
   check('the draw screen shows 60 paid tickets and warns that 3 cash tickets would be left out', await waitFor(`/60 paid tickets/.test(document.getElementById('adminContent').innerText) && /3 ticket\\(s\\) sold for cash/.test(document.getElementById('adminContent').innerText)`), await ev(`document.getElementById('adminContent').innerText.slice(0, 500)`));
-  await ev(`document.getElementById('drawPrizes').value = '£1200, 500, 300, 100, 100, 100, 100, 100'; document.getElementById('drawExtras').value = '3 x Hamper'; 'ok'`);
+  await ev(`document.getElementById('drawPrizes').value = '£1200, 500, 300, 100, 100, 100, 100, 100'; document.getElementById('drawExtras').value = '3'; 'ok'`);
   await click('button', 'Save prizes');
   check('saving the prizes says so', await waitFor(`/Prizes saved/.test((document.getElementById('toast') || {}).textContent)`));
-  check('the consolation prizes are kept and shown back as "3 x Hamper"', await ev(`document.getElementById('drawExtras').value === '3 x Hamper'`));
+  check('the number of consolation prizes is kept and shown back as 3', await ev(`document.getElementById('drawExtras').value === '3'`));
   await ev(`document.querySelector('.gw-switch input').click(); 'ok'`);
   check('the public page can be switched on', await waitFor(`/now public/.test(document.getElementById('toast').textContent)`));
   let m = await measure('#adminContent');
@@ -184,11 +184,11 @@ const measure = (root) => ev(`(() => {
   check('once the list is locked the practice link says it is closed', await waitFor(`onScreen('practiceCard') && !onScreen('pStart') && /Practice is closed/.test(document.getElementById('practiceText').textContent)`));
   await open(base + '/draw/svp-osterley', `!document.getElementById('main').hidden`);
   check('after the real draw nothing says PRACTICE', await ev(`!onScreen('flag') && !onScreen('practiceBtns')`));
-  check('the three Hampers show together on the stage, side by side', await waitFor(`getComputedStyle(document.getElementById('group')).display !== 'none' && document.querySelectorAll('#group .chip').length === 3 && [...document.querySelectorAll('#group .chip b')].every(b => /^O?\\d{5}$/.test(b.textContent)) && /Consolation prizes · 3 × Hamper/.test(document.getElementById('what').textContent)`, 20000), await ev(`document.getElementById('group').innerHTML.slice(0, 400)`));
+  check('the three consolation prizes show together on the stage, side by side', await waitFor(`getComputedStyle(document.getElementById('group')).display !== 'none' && document.querySelectorAll('#group .chip').length === 3 && [...document.querySelectorAll('#group .chip b')].every(b => /^O?\\d{5}$/.test(b.textContent)) && /^Consolation prizes$/.test(document.getElementById('what').textContent.trim())`, 20000), await ev(`document.getElementById('group').innerHTML.slice(0, 400)`));
   m = await measure('#main');
-  check('with the Hampers on the stage, 390px phone: no sideways scroll, big enough text', !m.hscroll && !m.small.length && !m.targets.length, JSON.stringify(m));
+  check('with the consolation prizes on the stage, 390px phone: no sideways scroll, big enough text', !m.hscroll && !m.small.length && !m.targets.length, JSON.stringify(m));
   await shot('public-group-390');
-  check('the public page lists eleven winning tickets (the Hampers too) and no names', await ev(`document.querySelectorAll('#board .tk:not(.none)').length === 11 && /Hamper/.test(document.getElementById('board').textContent) && !/Margaret/.test(document.body.innerText) && /complete/.test(document.getElementById('status').textContent)`));
+  check('the public page lists eleven winning tickets (the consolation prizes too) and no names', await ev(`document.querySelectorAll('#board .tk:not(.none)').length === 11 && /Consolation prizes/.test(document.getElementById('board').textContent) && !/Margaret/.test(document.body.innerText) && /complete/.test(document.getElementById('status').textContent)`));
   await click('#verifyBtn');
   check('"Check the result" works everything out again and matches', await waitFor(`/Everything matches/.test(document.getElementById('checks').textContent)`), await ev(`document.getElementById('checks').innerText.slice(0, 500)`));
   await open(buy, "document.querySelector('.fatal h1')");

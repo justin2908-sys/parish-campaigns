@@ -176,14 +176,15 @@ function prizeName(prizes, k) {
 }
 // Cash prizes are drawn first (smallest first), then the consolation prizes (goods, each with a name): prize number k counts through both.
 const totalOf = (d) => d.prizes.length + (d.extras || []).length;
+const GENERIC = 'Consolation prize';   // the usual name; a different name (if the office ever gives one) is shown after it
 function prizeText(d, k) {
-  const cash = d.prizes.length;
-  return k > cash ? `Consolation prize · ${(d.extras || [])[k - cash - 1] || ''}` : `${prizeName(d.prizes, k)} · ${money(d.prizes[k - 1])}`;
+  const cash = d.prizes.length, name = (d.extras || [])[k - cash - 1];
+  return k > cash ? (name && name !== GENERIC ? `${GENERIC} · ${name}` : GENERIC) : `${prizeName(d.prizes, k)} · ${money(d.prizes[k - 1])}`;
 }
 // The consolation prizes are all drawn with one press, from one public number, and shown together.
 function groupTitle(d) {
   const names = [...new Set(d.extras || [])], n = (d.extras || []).length;
-  return names.length === 1 ? `Consolation prizes · ${n} × ${names[0]}` : 'Consolation prizes';
+  return names.length === 1 && names[0] !== GENERIC ? `Consolation prizes · ${n} × ${names[0]}` : 'Consolation prizes';
 }
 function hideGroup() { $('group').style.display = 'none'; $('reels').style.display = ''; }
 function showGroup(d, picks, spinning) {   // picks: the consolation picks to show; spinning: question marks while we wait
@@ -191,7 +192,7 @@ function showGroup(d, picks, spinning) {   // picks: the consolation picks to sh
   let html = '';
   for (let i = 0; i < (d.extras || []).length; i++) {
     const p = got.get(cash + i + 1);
-    html += `<div class="chip ${p && !spinning ? '' : 'spin'}"><b>${p && !spinning ? esc(p.ticket) : '?????'}</b><small>${esc(d.extras[i])}</small></div>`;
+    html += `<div class="chip ${p && !spinning ? '' : 'spin'}"><b>${p && !spinning ? esc(p.ticket) : '?????'}</b>${d.extras[i] !== GENERIC ? `<small>${esc(d.extras[i])}</small>` : ''}</div>`;
   }
   $('group').innerHTML = html;
   $('reels').style.display = 'none'; $('group').style.display = '';
@@ -437,7 +438,7 @@ async function checkTicket(e) {
     const r = await api('public_draw_check', { campaign_id: live.campaign.id, ticket });
     const t = `<b>${esc(r.ticket || ticket)}</b>`, done = totalOf(live) && live.picks.length >= totalOf(live);
     if (!r.found) say('bad', `There is no ticket ${t} in this raffle. Please check the number.`);
-    else if (r.won_label) say('good', `🎉 Ticket ${t} has won a consolation prize: <b>${esc(r.won_label)}</b>! The parish office will be in touch.`);
+    else if (r.won_label) say('good', `🎉 Ticket ${t} has won a <b>consolation prize</b>${r.won_label !== GENERIC ? ': ' + esc(r.won_label) : ''}! The parish office will be in touch.`);
     else if (r.won) say('good', `🎉 Ticket ${t} has won <b>${money(r.won)}</b>! The parish office will be in touch.`);
     else if (r.status === 'in' && r.locked) say(done ? 'plain' : 'good', done ? `Ticket ${t} was in the draw. It did not win this time — thank you for supporting the church.` : `Ticket ${t} is in the draw ✓ It has not won a prize so far.`);
     else if (r.status === 'in') say('good', `Ticket ${t} is paid for and will be in the draw ✓`);
