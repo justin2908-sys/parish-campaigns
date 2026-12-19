@@ -207,6 +207,22 @@ test('the draw', async (t) => {
     await ok('draw_save', { campaign_id: c.id, extras: ['10 x Hamper'] });
     assert.equal((await ok('draw_lock', { campaign_id: c.id })).entry_count, 60);
   });
+  await t.test('the office gets each winner with the details needed to contact them and to check the payment; the public never does', async () => {
+    reset(); const c = await raffle(); await ready(c);
+    await ok('draw_lock', { campaign_id: c.id });
+    const d = await drawAll(c);
+    for (const p of d.picks) {
+      assert.equal(p.winner.name, NAME); assert.equal(p.winner.contact, MOBILE);
+      assert.equal(p.winner.method, 'machine'); assert.equal(p.winner.status, 'paid');
+      assert.ok(p.winner.paid >= 40 && p.winner.paid <= 80, 'the amount of that purchase');
+      assert.ok([40, 20].includes(p.winner.tickets_in_purchase), 'tickets in that purchase');
+      assert.ok(p.winner.sold_by && p.winner.sold_by !== 'Bought online', 'who sold it');
+      assert.ok(p.winner.booked_at);
+    }
+    const pub = (await call('public_draw', { slug: 'svp-osterley' })).raw;
+    assert.ok(!pub.includes('sold_by') && !pub.includes('tickets_in_purchase') && !pub.includes('payer'), 'nothing of this on the public page');
+    assert.ok([403, 401].includes((await draw('draw_get', { campaign_id: c.id }, FIN)).status), 'finance cannot see the winners');
+  });
   await t.test('before the first prize the list can be unlocked, and the history says why', async () => {
     reset(); const c = await raffle(); await ready(c);
     await ok('draw_lock', { campaign_id: c.id });

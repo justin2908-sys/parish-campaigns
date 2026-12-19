@@ -179,7 +179,9 @@ const measure = (root) => ev(`(() => {
   await press(6);
   check('3rd prize: a bronze badge appears, the stage glows and confetti falls', await waitFor(`document.getElementById('badge').classList.contains('p3') && /Third prize/.test(document.getElementById('badge').textContent) && document.getElementById('stage').classList.contains('glow3')`, 40000));
   check('confetti has been launched (pieces are in the air)', await ev('fx.count() > 0'));
-  check('and is really drawn on the canvas', await waitFor(`(() => { const c = document.getElementById('fx'); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 3; i < d.length; i += 4) if (d[i]) return true; return false; })()`, 8000), await ev(`JSON.stringify({ count: fx.count(), vis: document.visibilityState, calm, w: document.getElementById('fx').width, h: document.getElementById('fx').height, iw: innerWidth })`));
+  const pageVisible = await ev("document.visibilityState === 'visible'");   // a hidden test-browser tab pauses animation frames, so nothing can be painted
+  if (!pageVisible) console.log('  (test browser tab is hidden: the canvas painting check is skipped)');
+  check('and is really drawn on the canvas', !pageVisible || await waitFor(`(() => { const c = document.getElementById('fx'); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 3; i < d.length; i += 4) if (d[i]) return true; return false; })()`, 8000), await ev(`JSON.stringify({ count: fx.count(), vis: document.visibilityState, calm, w: document.getElementById('fx').width, h: document.getElementById('fx').height, iw: innerWidth })`));
   check('3rd prize is smaller than 1st: no full-screen takeover', await ev(`!document.getElementById('fanfare').classList.contains('on')`));
   await badgeOff();
   await press(7);
@@ -209,6 +211,13 @@ const measure = (root) => ev(`(() => {
   check('all eleven prizes drawn, with names hidden until asked', await ev(`/Every prize has been drawn/.test(document.getElementById('adminContent').innerText) && !/Margaret Buyer/.test(document.getElementById('adminContent').innerText)`));
   await ev(`[...document.querySelectorAll('#adminContent input[type=checkbox]')].pop().click(); 'ok'`);
   check('ticking "Show names" shows who won', await waitFor(`/Margaret Buyer/.test(document.getElementById('adminContent').innerText)`));
+  await click('button', 'Download the winners');
+  check('the Download button says what it did', await waitFor(`/Downloaded 11 winners/.test(document.getElementById('toast').textContent)`, 5000), await ev(`document.getElementById('toast').textContent`));
+  const csv = (await ev('drawCsv()')).replace(/^\uFEFF/, '').split('\r\n');
+  const blank = csv.indexOf('');
+  check('the winners file has a header, then 11 winners, the 1st prize first and the consolation prizes last', blank === 12 && /^Prize,Prize amount \(£\),Ticket number,Winner name,Mobile or email,Sold by,How it was paid/.test(csv[0]) && /^1st prize,1200,/.test(csv[1]) && csv.slice(9, 12).every(r => /^Consolation prize,,/.test(r)), JSON.stringify(csv.slice(0, 3)));
+  check('each winner has name, mobile (with a space so Excel keeps the 0), who sold it and how it was paid', csv.slice(1, 12).every(r => r.includes('Margaret Buyer') && r.includes('07700 900321') && r.includes('superadmin') && r.includes('Card machine')), csv[1]);
+  check('and the file ends with the list code and a warning about personal details', csv.some(r => /^Code of the list,/.test(r)) && csv.some(r => /personal details/.test(r)));
   await shot('admin-done');
 
   await open(base + '/draw/svp-osterley?practice=' + key, `!document.getElementById('main').hidden`);
