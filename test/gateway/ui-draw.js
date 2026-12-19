@@ -57,7 +57,7 @@ const send = (method, params) => new Promise((res, rej) => { const i = ++nid; co
 const ev = async (expr) => { const x = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }); if (x.result.exceptionDetails) throw new Error(JSON.stringify(x.result.exceptionDetails).slice(0, 400)); return x.result.result.value; };
 async function launch() {
   const dbg = 9500 + Math.floor(Math.random() * 400);
-  proc = spawn(BROWSER, ['--headless=new', '--disable-gpu', '--no-first-run', '--remote-debugging-port=' + dbg, '--user-data-dir=' + path.join(OUT, 'profile' + Date.now()), '--window-size=420,900', 'about:blank'], { stdio: 'ignore' });
+  proc = spawn(BROWSER, ['--headless=new', '--disable-gpu', '--disable-renderer-backgrounding', '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows', '--no-first-run', '--remote-debugging-port=' + dbg, '--user-data-dir=' + path.join(OUT, 'profile' + Date.now()), '--window-size=420,900', 'about:blank'], { stdio: 'ignore' });
   let target; for (let i = 0; i < 60 && !target; i++) { await sleep(500); try { target = (await (await realFetch(`http://127.0.0.1:${dbg}/json`)).json()).find(t => t.type === 'page'); } catch { /* starting */ } }
   ws = new WebSocket(target.webSocketDebuggerUrl); await new Promise(r => { ws.onopen = r; });
   ws.onmessage = (m) => {
@@ -167,11 +167,42 @@ const measure = (root) => ev(`(() => {
   await click('button', 'Lock the list and close sales');
   check('locking shows the code of the list and the first prize button', await waitFor(`/The list is locked/.test(document.getElementById('adminContent').innerText) && /Draw Runner-up — £100 \\(1 of 8\\)/.test(document.getElementById('adminContent').innerText)`), await ev(`document.getElementById('adminContent').innerText.slice(0, 600)`));
   await shot('admin-locked');
-  for (let k = 1; k <= 8; k++) {
+  for (let k = 1; k <= 5; k++) {
     await click('button.primary', `(${k} of 8)`);
-    const got = await waitFor(`document.querySelectorAll('#adminContent b').length && (${k} === 8 ? /Draw all 3 consolation prizes together/.test(document.getElementById('adminContent').innerText) : /\\(${k + 1} of 8\\)/.test(document.getElementById('adminContent').innerText))`);
+    const got = await waitFor(`document.querySelectorAll('#adminContent b').length && /\\(${k + 1} of 8\\)/.test(document.getElementById('adminContent').innerText)`);
     if (!got) { check('prize ' + k + ' is drawn', false, await ev(`document.getElementById('adminContent').innerText.slice(0, 600)`)); break; }
   }
+  // The last three cash prizes are watched LIVE on the public page, which celebrates 3rd, 2nd and (much more) 1st.
+  await open(base + '/draw/svp-osterley', `!document.getElementById('main').hidden`);
+  const press = async (k) => { const r = await call('draw_next', { campaign_id: id, k }, { session: SA }); if (r.status !== 200) console.log('  (draw_next ' + k + ' answered ' + r.status + ': ' + String(r.raw).slice(0, 120) + ')'); return r; };
+  const badgeOff = () => waitFor(`!document.getElementById('badge').classList.contains('on')`, 20000);
+  await press(6);
+  check('3rd prize: a bronze badge appears, the stage glows and confetti falls', await waitFor(`document.getElementById('badge').classList.contains('p3') && /Third prize/.test(document.getElementById('badge').textContent) && document.getElementById('stage').classList.contains('glow3')`, 40000));
+  check('confetti has been launched (pieces are in the air)', await ev('fx.count() > 0'));
+  check('and is really drawn on the canvas', await waitFor(`(() => { const c = document.getElementById('fx'); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 3; i < d.length; i += 4) if (d[i]) return true; return false; })()`, 8000), await ev(`JSON.stringify({ count: fx.count(), vis: document.visibilityState, calm, w: document.getElementById('fx').width, h: document.getElementById('fx').height, iw: innerWidth })`));
+  check('3rd prize is smaller than 1st: no full-screen takeover', await ev(`!document.getElementById('fanfare').classList.contains('on')`));
+  await badgeOff();
+  await press(7);
+  check('2nd prize: a silver badge appears', await waitFor(`document.getElementById('badge').classList.contains('p2') && /Second prize/.test(document.getElementById('badge').textContent)`, 40000));
+  await badgeOff();
+  await press(8);
+  check('1st prize: the whole screen turns into a celebration with the amount and the winning number', await waitFor(`document.getElementById('fanfare').classList.contains('on') && /£1,200/.test(document.getElementById('ffAmount').textContent) && /^O?\\d{5}$/.test(document.getElementById('ffNum').textContent) && document.getElementById('ffPractice').hidden`, 40000), await ev(`JSON.stringify({ picks: live.picks.map(p => p.k), pending: live.pending, busy, on: document.getElementById('fanfare').className, amt: document.getElementById('ffAmount').textContent, num: document.getElementById('ffNum').textContent })`));
+  check('the number on the celebration is the number on the winners list', await ev(`document.getElementById('ffNum').textContent === document.querySelector('#board li .tk').textContent`));
+  await sleep(1500);
+  m = await measure('#fanfare');
+  check('1st prize screen at 390px: no sideways scroll, big enough text, Continue button big enough', !m.hscroll && !m.small.length && !m.targets.length, JSON.stringify(m));
+  await shot('fanfare-390');
+  await view(1366, 768); await sleep(600); await shot('fanfare-1366'); await view(320, 640); await sleep(400);
+  check('and it fits a 320px phone', await ev(`(() => { const r = document.querySelector('#fanfare .box').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth + 1 && document.documentElement.scrollWidth <= innerWidth + 1; })()`));
+  await view(390, 844);
+  await click('#ffClose');
+  check('tapping Continue closes it straight away', await waitFor(`!document.getElementById('fanfare').classList.contains('on')`, 3000));
+  check('then the winners list is complete for the cash prizes', await waitFor(`document.querySelectorAll('#board .tk:not(.none)').length === 8`, 8000));
+  // back to the office screen for the consolation prizes
+  await open(base + '/index.html', "document.querySelector('#headerRight button')");
+  for (let k = 0; k < 6; k++) { await ev(`viewMode = 'admin'; render(); 'ok'`); if (await waitFor(`[...document.querySelectorAll('button')].some(b => b.textContent.includes('Prize draw'))`, 2500)) break; }
+  await click('button', 'Prize draw');
+  await waitFor(`/Draw all 3 consolation prizes together/.test(document.getElementById('adminContent').innerText)`);
   check('after the cash prizes there is ONE button for all the consolation prizes', await ev(`[...document.querySelectorAll('button.primary')].filter(b => !b.disabled).length === 1`));
   await click('button.primary', 'consolation prizes together');
   check('one press draws all three, and the toast says so', await waitFor(`/Every prize has been drawn/.test(document.getElementById('adminContent').innerText)`, 40000), await ev(`document.getElementById('adminContent').innerText.slice(0, 600)`));
