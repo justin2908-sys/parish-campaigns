@@ -6136,8 +6136,8 @@ async function drawSave(session, { campaign_id, prizes, extras, published }) {
   }
   return drawAdmin(c);
 }
-// cash_pending: the number of uncounted cash tickets the person was shown and agreed to leave out. If it has changed, they are asked again.
-async function drawLock(session, { campaign_id, cash_pending }) {
+// Tickets sold for cash that have not been counted in are left out of the list. The screen warns about them before locking and the number is kept in the history (cash_left_out), but locking is never refused because of them.
+async function drawLock(session, { campaign_id }) {
   const c = await drawCampaign(session, campaign_id);
   const row = await drawEnsureRow(c);
   if (row.locked_at) return drawAdmin(c);
@@ -6150,7 +6150,6 @@ async function drawLock(session, { campaign_id, cash_pending }) {
     await drawCloseOnlinePayments(c.id);
     const t = await drawTickets(c.id);
     if (t.counts.online_pending) throw httpError(409, 'An online payment is still being made. Please try locking again in a few minutes.');
-    if (t.counts.cash_pending !== Number(cash_pending || 0)) throw httpError(409, `${t.counts.cash_pending} ticket(s) sold for cash have not been counted in and would be left out. Refresh this screen and check before locking.`);
     if (t.eligible.length < drawTotal(row)) throw httpError(400, 'There are fewer paid tickets than prizes.');
     const entries = Draw.sortTickets(t.eligible.map(e => e.label));
     const fingerprint = await Draw.fingerprint(entries);
