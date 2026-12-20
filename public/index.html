@@ -4691,7 +4691,7 @@ function drawDoLock() {
   const c = draw.d.counts;
   const left = c.cash_pending ? `\n\n${c.cash_pending} ticket(s) sold for cash are NOT counted in and will be LEFT OUT of the draw.` : '';
   if (!confirm(`Lock the list of ${c.eligible.toLocaleString('en-GB')} paid tickets and close ticket sales?${left}\n\nAfter the first prize is drawn this cannot be undone.`)) return;
-  drawAct('draw_lock', { cash_pending: c.cash_pending }, '✓ List locked. Ticket sales are closed.');
+  drawAct('draw_lock', {}, '✓ List locked. Ticket sales are closed.');
 }
 function drawDoUnlock() {
   const reason = prompt('Why are you unlocking the list? Everyone will be able to see this on the draw page.');

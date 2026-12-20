@@ -95,14 +95,14 @@ test('the draw', async (t) => {
     assert.equal(d.counts.eligible, 60);
     assert.equal(d.counts.cash_pending, 3);
   });
-  await t.test('locking asks you to agree to leaving out uncounted cash', async () => {
+  await t.test('uncounted cash is left out of the list and recorded in the history, but never stops the lock', async () => {
     reset(); const c = await raffle();
     await ready(c); await sell(c, 'cash', 3);
-    const refused = await draw('draw_lock', { campaign_id: c.id, cash_pending: 0 });
-    assert.equal(refused.status, 409);
-    assert.ok(!T('campaigns')[0].draw_locked_at, 'sales stay open when the lock is refused');
-    const d = await ok('draw_lock', { campaign_id: c.id, cash_pending: 3 });
+    const d = await ok('draw_lock', { campaign_id: c.id });
     assert.equal(d.entry_count, 60);
+    assert.ok(T('campaigns')[0].draw_locked_at, 'sales are closed');
+    const entry = T('raffle_draws')[0].log.find((l) => l.what === 'locked');
+    assert.equal(entry.cash_left_out, 3, 'the history says how many were left out');
   });
   await t.test('once locked, nothing can be sold or cancelled, and an unpaid online purchase is closed', async () => {
     reset(); const c = await raffle();
@@ -287,7 +287,7 @@ test('the draw', async (t) => {
     assert.equal((await check('99999')).found, false);
     assert.equal((await check('o15001')).ticket, 'O15001');
     assert.equal((await check('015001')).ticket, 'O15001', 'a zero typed for the letter O still finds it');
-    await ok('draw_lock', { campaign_id: c.id, cash_pending: 1 });
+    await ok('draw_lock', { campaign_id: c.id });
     await ok('draw_next', { campaign_id: c.id, k: 1 }); wait();
     const d = await ok('draw_get', { campaign_id: c.id });
     assert.equal((await check(d.picks[0].ticket)).won, 100);
