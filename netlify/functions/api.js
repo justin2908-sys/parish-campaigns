@@ -6095,8 +6095,8 @@ async function drawAdmin(c) {
   ]);
   const counts = row.locked_at ? null : (await drawTickets(c.id)).counts;
   const ids = picks.map(p => p.payment_id).filter(Boolean);
-  const { data: pays } = ids.length ? await supabase.from('payments').select('id, payer_name, contact_value, method, seller_id').in('id', ids) : { data: [] };
-  const sellerIds = [...new Set((pays || []).map(p => p.seller_id).filter(Boolean))];
+  const { data: pays } = ids.length ? await supabase.from('payments').select('id, payer_name, contact_value, method, seller_id, amount, status, created_at, paid_at, sumup_transaction_code, sumup_checkout_ref, cash_confirmed_by, refund_amount, ticket_snapshot').in('id', ids) : { data: [] };
+  const sellerIds = [...new Set((pays || []).flatMap(p => [p.seller_id, p.cash_confirmed_by]).filter(Boolean))];
   const { data: sellers } = sellerIds.length ? await supabase.from('users').select('id, name').in('id', sellerIds) : { data: [] };
   const sellerName = new Map((sellers || []).map(u => [u.id, u.name]));
   const payOf = new Map((pays || []).map(p => [p.id, p]));
@@ -6107,7 +6107,12 @@ async function drawAdmin(c) {
     picks: picks.map(p => {
       const pay = payOf.get(p.payment_id);
       return { k: p.k, amount: Number(p.amount), label: drawExtraLabel(row, p.k), ticket: p.ticket || null, round: Number(p.round), drawn_at: p.drawn_at || null,
-        winner: pay ? { name: pay.payer_name || '', contact: pay.contact_value || '', sold_by: pay.seller_id ? sellerName.get(pay.seller_id) || '' : 'Bought online' } : null };
+        winner: pay ? { name: pay.payer_name || '', contact: pay.contact_value || '', sold_by: pay.seller_id ? sellerName.get(pay.seller_id) || '' : 'Bought online',
+          method: pay.method, paid: Number(pay.amount), status: pay.status, booked_at: pay.created_at || null, paid_at: pay.paid_at || null,
+          payment_ref: pay.sumup_transaction_code || pay.sumup_checkout_ref || (pay.method === 'cash' ? 'Cash' : ''),
+          cash_counted_by: pay.method === 'cash' && pay.cash_confirmed_by ? sellerName.get(pay.cash_confirmed_by) || '' : '',
+          refunded: Number(pay.refund_amount) > 0 ? Number(pay.refund_amount) : 0,
+          tickets_in_purchase: Array.isArray(pay.ticket_snapshot) ? pay.ticket_snapshot.length : null } : null };
     }),
   };
 }

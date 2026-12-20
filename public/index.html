@@ -4665,6 +4665,28 @@ function drawSavePrizes() {
   if (n < 0 || n > 50) return toast('Enter between 0 and 50 consolation prizes.', 'error');
   drawAct('draw_save', { prizes: list.map(Number), extras: new Array(n).fill('Consolation prize') }, '✓ Prizes saved');
 }
+// The winners with their details, for the parish's records and to contact them. It holds personal details: only for the people who can run the draw.
+function drawCsv() {
+  const d = draw.d, tz = 'Europe/London';
+  const day = (iso) => iso ? new Date(iso).toLocaleDateString('en-GB', { timeZone: tz }) : '';
+  const time = (iso) => iso ? new Date(iso).toLocaleString('en-GB', { timeZone: tz, day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+  const head = ['Prize', 'Prize amount (£)', 'Ticket number', 'Winner name', 'Mobile or email', 'Sold by', 'How it was paid', 'Amount paid for that purchase (£)', 'Tickets in that purchase', 'Booked on', 'Paid on', 'Payment reference', 'Cash counted in by', 'Refunded (£)', 'Drawn at', 'Public number used'];
+  const cashN = d.prizes.length, order = (p) => p.k <= cashN ? -p.k : p.k;   // the 1st prize first, then the other cash prizes, then the consolation prizes
+  const phone = (v) => /^0\d{10}$/.test(String(v || '')) ? v.slice(0, 5) + ' ' + v.slice(5) : (v || '');   // a space stops Excel dropping the leading zero
+  const rows = d.picks.filter(p => p.ticket).sort((x, y) => order(x) - order(y)).map(p => {
+    const w = p.winner || {};
+    return [drawPrizeLine(d, p.k).replace(/ £[\d,.]+$/, ''), p.k > d.prizes.length ? '' : Number(p.amount), p.ticket, w.name || (p.winner ? '(details removed)' : ''), phone(w.contact), w.sold_by || '', STMT_METHOD[w.method] || w.method || '',
+      w.paid != null ? w.paid : '', w.tickets_in_purchase != null ? w.tickets_in_purchase : '', time(w.booked_at), time(w.paid_at), w.payment_ref || '', w.cash_counted_by || '', w.refunded || '', time(p.drawn_at), '#' + p.round];
+  });
+  const tail = [[], ['Raffle', d.campaign.name], ['List locked', time(d.locked_at)], ['Tickets in the draw', d.entry_count], ['Code of the list', d.fingerprint ? d.fingerprint.slice(0, 12).toUpperCase().replace(/(.{4})(?=.)/g, '$1 ') : ''], ['Downloaded', time(new Date().toISOString())], ['Handle with care', 'This file contains personal details.']];
+  return [head, ...rows, ...tail].map(r => r.map(stmtCell).join(',')).join('\r\n');
+}
+function drawDownload() {
+  const n = draw.d.picks.filter(p => p.ticket).length; if (!n) { toast('No winners have been drawn yet.', 'error'); return; }
+  const blob = new Blob(['﻿' + drawCsv()], { type: 'text/csv;charset=utf-8;' }), url = URL.createObjectURL(blob);
+  const a = document.createElement('a'); a.href = url; a.download = `raffle-winners-${draw.d.campaign.name.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '')}-${new Date().toISOString().slice(0, 10)}.csv`; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000);
+  toast(`✓ Downloaded ${n} winner${n === 1 ? '' : 's'} (keep the file safe: it has personal details)`);
+}
 function drawDoLock() {
   const c = draw.d.counts;
   const left = c.cash_pending ? `\n\n${c.cash_pending} ticket(s) sold for cash are NOT counted in and will be LEFT OUT of the draw.` : '';
@@ -4723,7 +4745,9 @@ function drawPaint() {
            <button class="small" data-drawbtn style="min-height:44px;margin-top:8px" onclick="drawSavePrizes()">Save prizes</button>`}</div>
     ${act}
     ${won.length ? `<div class="card"><h3>Winners</h3>
-      <label style="display:flex;align-items:center;gap:10px;min-height:44px;margin:0"><input type="checkbox" style="width:22px;height:22px" ${draw.names ? 'checked' : ''} onchange="draw.names = this.checked; drawPaint()"> <span>Show names and numbers (not on a projector)</span></label>${rows}</div>` : ''}</div>`;
+      <label style="display:flex;align-items:center;gap:10px;min-height:44px;margin:0"><input type="checkbox" style="width:22px;height:22px" ${draw.names ? 'checked' : ''} onchange="draw.names = this.checked; drawPaint()"> <span>Show names and numbers (not on a projector)</span></label>
+      <button class="small" style="min-height:44px;margin:6px 0 4px" onclick="drawDownload()">Download the winners with all their details (CSV)</button>
+      <p class="muted" style="margin:0 0 4px">Name, mobile or email, who sold the ticket, how it was paid. It has personal details, so keep it safe.</p>${rows}</div>` : ''}</div>`;
 }
 
 async function renderStatementTab() {
