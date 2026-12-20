@@ -6224,7 +6224,7 @@ async function publicDrawPage(b) {
   const row = await publicDrawRow(b);
   const [c, org, picks, tiers] = await Promise.all([
     supabase.from('campaigns').select('*').eq('id', row.campaign_id).maybeSingle().then(r => r.data),
-    supabase.from('organizations').select('name, lottery_reg_number, lottery_authority').eq('id', row.org_id).maybeSingle().then(r => r.data),
+    supabase.from('organizations').select('name, lottery_reg_number, lottery_authority, contact_email').eq('id', row.org_id).maybeSingle().then(r => r.data),
     drawPicks(row.campaign_id).then(p => drawSettle(row.campaign_id, p)),
     supabase.from('tiers').select('price').eq('campaign_id', row.campaign_id).then(r => r.data || []),
   ]);
@@ -6232,7 +6232,7 @@ async function publicDrawPage(b) {
   const open = picks.find(p => !p.ticket);
   const value = {
     campaign: { id: c.id, name: c.name, details_text: c.details_text || '', price: tiers.length === 1 ? Number(tiers[0].price) : null, closes_on: c.closes_on || null },
-    org: { name: org ? org.name : '', lottery: org && org.lottery_reg_number ? { number: org.lottery_reg_number, authority: org.lottery_authority || null } : null },
+    org: { name: org ? org.name : '', contact_email: org && org.contact_email ? org.contact_email : '', lottery: org && org.lottery_reg_number ? { number: org.lottery_reg_number, authority: org.lottery_authority || null } : null },
     sales_open: campaignOpenState(c) === 'open',
     locked_at: row.locked_at || null, fingerprint: row.fingerprint || null, entry_count: row.entry_count || null,
     prizes: (row.prizes || []).map(Number), extras: row.extras || [],
