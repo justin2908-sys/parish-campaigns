@@ -112,7 +112,9 @@
   .pre { white-space:pre-wrap; font-size:15.5px; color:var(--slate); line-height:1.5; }
 
   body.big main { max-width:1200px; }
-  body.big main > .card:not(.stage):not(.boardcard) { display:none; }
+  body.big main > .card:not(.stage):not(.boardcard):not(.claimcard) { display:none; }
+  .claimcard ul { margin:8px 0 0; padding-left:22px; } .claimcard li { margin:0 0 10px; line-height:1.45; } .claimcard a { overflow-wrap:anywhere; }
+  body.big .claimcard li { font-size:22px; } body.big .claimcard h2 { font-size:28px; }
   body.big .reel { flex-basis:110px; height:150px; font-size:92px; }
   body.big .stage .what { font-size:30px; }
   body.big .stage .note { font-size:22px; }
@@ -142,6 +144,8 @@
   </section>
 
   <section class="card boardcard"><h2 id="boardTitle">Winners</h2><ol class="board" id="board"></ol></section>
+
+  <section class="card claimcard" id="claimCard" aria-label="Collecting your prize" hidden></section>
 
   <section class="card">
     <h2>Check your ticket</h2>
@@ -293,6 +297,7 @@ async function settle(label) {
 function rest() {
   hideGroup();
   if (practice) {
+    paintClaim(false);
     const last = practice.picks[practice.picks.length - 1];
     if (last && last.k > practice.prizes.length) showGroup(practice, practice.picks.filter(p => p.k > practice.prizes.length));
     $('what').textContent = last ? (last.k > practice.prizes.length ? groupTitle(practice) : prizeText(practice, last.k)) : 'Practice draw ready';
@@ -301,6 +306,7 @@ function rest() {
     return;
   }
   const picks = revealed(), last = picks[picks.length - 1], total = totalOf(live);
+  paintClaim(total > 0 && picks.length >= total);
   if (last) {
     const inGroup = last.k > live.prizes.length;
     $('what').textContent = inGroup ? groupTitle(live) : prizeText(live, last.k);
@@ -311,6 +317,19 @@ function rest() {
     reels('?????', 'spin');
     $('note').textContent = live.locked_at ? `The list is locked with ${live.entry_count.toLocaleString('en-GB')} tickets. Waiting for the first draw.` : 'Winning ticket numbers will appear here.';
   }
+}
+// After the last prize: how a winner gets their prize. Not shown in a practice draw, nor until every prize is on screen.
+function paintClaim(show) {
+  const el = $('claimCard');
+  if (!show || practice) { el.hidden = true; return; }
+  const mail = live.org && live.org.contact_email, n = (live.extras || []).length;
+  const to = mail ? `<a href="mailto:${esc(mail)}">${esc(mail)}</a>` : 'the parish office';
+  el.innerHTML = `<h2>Collecting your prize</h2><ul>
+    <li>Winners will be contacted by the parish. You can also write to ${to} with your <b>ticket number</b> and your <b>contact details</b>, in case we do not have them.</li>
+    <li><b>Paper tickets:</b> we need the matching <b>ticket stub</b> to release the prize.</li>
+    <li><b>Tickets bought online:</b> we will need to check that you own the mobile number or email address on the ticket.</li>
+    ${n ? `<li><b>Consolation prizes:</b> these are given <b>first come, first served</b>. There are ${n}, and whoever comes in first chooses from the ${n}.</li>` : ''}</ul>`;
+  el.hidden = false;
 }
 function paintStatus() {
   const d = live, done = d.picks.length, total = totalOf(d);

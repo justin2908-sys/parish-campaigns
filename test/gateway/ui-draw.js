@@ -29,7 +29,7 @@ const BROWSER_STUB = `(() => { const real = window.fetch.bind(window); window.fe
   return new Response(JSON.stringify({ round, randomness: [...bytes].map(b => b.toString(16).padStart(2, '0')).join('') }), { status: 200 }); }; })()`;
 
 const T = db.T;
-T('organizations').push({ id: 'org-A', name: 'St.Vincent De Paul Church, Osterley', slug: 'svp-osterley', gateway_enabled: true, timezone: 'Europe/London' });
+T('organizations').push({ id: 'org-A', name: 'St.Vincent De Paul Church, Osterley', slug: 'svp-osterley', gateway_enabled: true, timezone: 'Europe/London', contact_email: 'office@parish.example' });
 const SA = addUser('uA-sa', 'superadmin', 'org-A', Date.now() + 6 * 36e5);
 Object.assign(T('users').find(u => u.id === 'uA-sa'), { mobile: '07000000001', name: 'superadmin', confidentiality_version: 1 });
 
@@ -130,6 +130,7 @@ const measure = (root) => ev(`(() => {
   check('the public page opens at /draw/<parish>', openLog && await ev(`/Tickets are still on sale/.test(document.getElementById('status').textContent) && document.querySelectorAll('#board li').length === 12 && /Consolation prizes/.test(document.getElementById('board').textContent) && document.querySelectorAll('#board li .nm').length === 11`));
   await ev(`document.getElementById('tkt').value = '10001'; document.getElementById('checkBtn').click(); 'ok'`);
   check('checking a paid ticket says it will be in the draw', await waitFor(`/will be in the draw/.test(document.getElementById('answer').textContent)`));
+  check('before the draw the public page does not talk about collecting prizes yet', await ev(`!onScreen('claimCard')`));
   check('the ordinary public page has no practice button', await ev(`!onScreen('practiceCard') && !onScreen('pStart')`));
   const key = (await call('draw_get', { campaign_id: id }, { session: SA })).body.practice_key;
   const buy = base + '/buy.html?campaign_id=' + id;
@@ -229,6 +230,10 @@ const measure = (root) => ev(`(() => {
   check('with the consolation prizes on the stage, 390px phone: no sideways scroll, big enough text', !m.hscroll && !m.small.length && !m.targets.length, JSON.stringify(m));
   await shot('public-group-390');
   check('the public page lists eleven winning tickets (the consolation prizes too) and no names', await ev(`document.querySelectorAll('#board .tk:not(.none)').length === 11 && /Consolation prizes/.test(document.getElementById('board').textContent) && !/Margaret/.test(document.body.innerText) && /complete/.test(document.getElementById('status').textContent)`));
+  check('once every prize is drawn the page says how to collect: contacted by the parish, write to the parish email, paper ticket stub, online ticket owner check, consolation prizes first come first served',
+    await waitFor(`onScreen('claimCard') && (() => { const t = document.getElementById('claimCard').innerText; const a = document.querySelector('#claimCard a'); return /Collecting your prize/.test(t) && /contacted by the parish/.test(t) && /ticket number/.test(t) && /contact details/.test(t) && /ticket stub/.test(t) && /own the mobile number or email/.test(t) && /first come, first served/.test(t) && /There are 3/.test(t) && a && a.getAttribute('href') === 'mailto:office@parish.example'; })()`), await ev(`document.getElementById('claimCard').innerText`));
+  m = await measure('#claimCard');
+  check('the collecting-your-prize card at 390px: no sideways scroll, big enough text', !m.hscroll && !m.small.length, JSON.stringify(m));
   await click('#verifyBtn');
   check('"Check the result" works everything out again and matches', await waitFor(`/Everything matches/.test(document.getElementById('checks').textContent)`), await ev(`document.getElementById('checks').innerText.slice(0, 500)`));
   await open(buy, "document.querySelector('.fatal h1')");

@@ -13,7 +13,7 @@ const numberFor = (round) => crypto.createHash('sha256').update('round-' + round
 function reset() {
   for (const k of Object.keys(db.tables)) delete db.tables[k];
   clock.set('2026-12-20T18:00:00Z');
-  T('organizations').push({ id: 'org-A', name: 'St Vincent', slug: 'svp-osterley', timezone: 'Europe/London', gateway_enabled: true });
+  T('organizations').push({ id: 'org-A', name: 'St Vincent', slug: 'svp-osterley', timezone: 'Europe/London', gateway_enabled: true, contact_email: 'office@parish.example' });
   T('organizations').push({ id: 'org-B', name: 'Elsewhere', slug: 'elsewhere', timezone: 'Europe/London' });
   SA = addUser('uA-sa', 'superadmin', 'org-A'); PRIEST = addUser('uA-pr', 'priest', 'org-A'); ADMIN = addUser('uA-ad', 'admin', 'org-A'); FIN = addUser('uA-fi', 'finance', 'org-A');
   OTHER = addUser('uB-sa', 'superadmin', 'org-B');
@@ -220,6 +220,7 @@ test('the draw', async (t) => {
       assert.ok(p.winner.booked_at);
     }
     const pub = (await call('public_draw', { slug: 'svp-osterley' })).raw;
+    assert.equal(JSON.parse(pub).org.contact_email, 'office@parish.example', 'the public page carries the parish email for winners to write to');
     assert.ok(!pub.includes('sold_by') && !pub.includes('tickets_in_purchase') && !pub.includes('payer'), 'nothing of this on the public page');
     assert.ok([403, 401].includes((await draw('draw_get', { campaign_id: c.id }, FIN)).status), 'finance cannot see the winners');
   });
